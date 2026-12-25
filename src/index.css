@@ -1,0 +1,202 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+
+  /* Core Surfaces & Elevation (Frame 1 v2 / Nixtio paytech + Linear 100% Dark Mode) */
+  --bg-canvas: #07080a;
+  --bg-sidebar: #0a0c10;
+  --surface-1: #0e1116;
+  --surface-2: #161b22;
+  --surface-input: #11141a;
+  --surface-hover: #1a2029;
+  --surface-active: #161a20;
+  --surface-plot: #0b0d10;
+  --surface-expand-row: #12151c;
+
+  /* Hairline Borders (Maximum 1 Border Level per Zone) */
+  --border-subtle: rgba(255, 255, 255, 0.04);
+  --border-default: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.11);
+  --border-input: rgba(255, 255, 255, 0.06);
+  --highlight-top: rgba(255, 255, 255, 0.09);
+
+  /* Typography Ink Hierarchy */
+  --text-primary: #f5f7fa;
+  --text-body: #e5e7eb;
+  --text-secondary: #8b94a3;
+  --text-muted: #6e7785;
+  --text-dim: #5a6372;
+
+  /* Surgical Lime Accent (2% focal points only) */
+  --accent-lime: #d4f63d;
+  --accent-lime-dim: rgba(212, 246, 61, 0.11);
+  --accent-lime-border: rgba(212, 246, 61, 0.28);
+  --accent-lime-ink: #0a0c0f;
+
+  /* Trading Signal Tints (10%-14% opacity, no harsh border) */
+  --perp-long-text: #22c55e;
+  --perp-long-bg: rgba(34, 197, 94, 0.12);
+
+  --perp-short-text: #ef4444;
+  --perp-short-bg: rgba(239, 68, 68, 0.12);
+
+  --perp-flip-text: #c084fc;
+  --perp-flip-bg: rgba(192, 132, 252, 0.13);
+
+  --spot-buy-text: #22d3ee;
+  --spot-buy-bg: rgba(34, 211, 238, 0.12);
+
+  --spot-sell-text: #fb923c;
+  --spot-sell-bg: rgba(251, 146, 60, 0.12);
+
+  --outcome-text: #f472b6;
+  --outcome-bg: rgba(244, 114, 182, 0.13);
+
+  --hip3-text: #c4b5fd;
+  --hip3-bg: rgba(167, 139, 250, 0.13);
+
+  --risk-low-text: #22c55e;
+  --risk-low-bg: rgba(34, 197, 94, 0.12);
+
+  --risk-med-text: #eab308;
+  --risk-med-bg: rgba(234, 179, 8, 0.14);
+
+  --risk-high-text: #ef4444;
+  --risk-high-bg: rgba(239, 68, 68, 0.14);
+
+  --incomplete-text: #fbbf24;
+  --incomplete-bg: rgba(251, 191, 36, 0.12);
+
+  --banner-warn-bg: #14130d;
+  --banner-warn-border: rgba(234, 179, 8, 0.18);
+  --banner-warn-title: #fef08a;
+  --banner-warn-desc: #b8ad7a;
+
+  --banner-error-bg: #181013;
+  --banner-error-border: rgba(239, 68, 68, 0.24);
+}
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-sidebar: var(--bg-sidebar);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-input: var(--surface-input);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-active: var(--surface-active);
+  --color-surface-plot: var(--surface-plot);
+  --color-surface-expand: var(--surface-expand-row);
+
+  --color-text-primary: var(--text-primary);
+  --color-text-body: var(--text-body);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-text-dim: var(--text-dim);
+
+  --color-accent-lime: var(--accent-lime);
+  --color-accent-lime-ink: var(--accent-lime-ink);
+
+  --color-perp-long: var(--perp-long-text);
+  --color-perp-short: var(--perp-short-text);
+  --color-perp-flip: var(--perp-flip-text);
+  --color-spot-buy: var(--spot-buy-text);
+  --color-spot-sell: var(--spot-sell-text);
+  --color-outcome: var(--outcome-text);
+  --color-hip3: var(--hip3-text);
+  --color-risk-low: var(--risk-low-text);
+  --color-risk-med: var(--risk-med-text);
+  --color-risk-high: var(--risk-high-text);
+  --color-incomplete: var(--incomplete-text);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Sleek dark scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
+}
+
+.tabular-nums-strict {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.num-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.hero-decimal {
+  opacity: 0.55;
+}
+
+/* Soft ambient radial washes (4%-7% opacity per Frame 1 v2 & Frame 2) */
+.ambient-glow-kpi {
+  background-image: radial-gradient(
+    ellipse 85% 75% at 50% 0%,
+    rgba(212, 246, 61, 0.06) 0%,
+    rgba(212, 246, 61, 0) 75%
+  );
+}
+
+.ambient-glow-chart {
+  background-image: radial-gradient(
+    ellipse 55% 65% at 50% 35%,
+    rgba(212, 246, 61, 0.065) 0%,
+    rgba(212, 246, 61, 0) 75%
+  );
+}
+
+.ambient-glow-spot {
+  background-image: radial-gradient(
+    ellipse 70% 80% at 30% 0%,
+    rgba(212, 246, 61, 0.04) 0%,
+    rgba(212, 246, 61, 0) 75%
+  );
+}
+
+/* Dark shimmer matching Frame 3 Skeleton (#161B22 -> #222936) */
+@keyframes hl-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #161b22 0%,
+    #222936 50%,
+    #161b22 100%
+  );
+  background-size: 200% 100%;
+  animation: hl-shimmer 1.6s ease-in-out infinite;
+}
