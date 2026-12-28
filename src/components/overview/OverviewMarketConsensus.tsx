@@ -132,7 +132,7 @@ export function OverviewMarketConsensus({
                       key={item.coin}
                       type="button"
                       onClick={() => onSelectPerpCoin(item.coin)}
-                      className="w-full py-2.5 text-left group hover:bg-white/[0.025] -mx-2 px-2 rounded-[6px] transition-colors cursor-pointer"
+                      className="w-full py-3 sm:py-2.5 text-left group hover:bg-white/[0.025] active:bg-white/[0.045] -mx-2 px-2 rounded-[6px] transition-colors cursor-pointer"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -232,7 +232,7 @@ export function OverviewMarketConsensus({
                     key={tok.symbol}
                     type="button"
                     onClick={() => onSelectSpotToken(tok.symbol)}
-                    className="w-full py-2.5 text-left group hover:bg-white/[0.025] -mx-2 px-2 rounded-[6px] transition-colors cursor-pointer"
+                    className="w-full py-3 sm:py-2.5 text-left group hover:bg-white/[0.025] active:bg-white/[0.045] -mx-2 px-2 rounded-[6px] transition-colors cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
@@ -288,7 +288,7 @@ export function OverviewMarketConsensus({
         <button
           type="button"
           onClick={onViewAllConsensus}
-          className="font-semibold text-accent-brand hover:underline cursor-pointer"
+          className="font-semibold text-accent-brand hover:underline py-1.5 -my-1.5 cursor-pointer"
         >
           Semua Konsensus
         </button>

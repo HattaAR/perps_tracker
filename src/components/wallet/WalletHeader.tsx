@@ -179,10 +179,10 @@ export function WalletHeader({
                 onClick={onTogglePin}
                 title={pinned ? 'Lepas Pin wallet' : 'Pin wallet (prioritas live WS)'}
                 aria-label={pinned ? 'Lepas Pin wallet' : 'Pin wallet'}
-                className="p-1 rounded-[5px] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="w-8 h-8 sm:w-auto sm:h-auto p-1 rounded-[6px] sm:rounded-[5px] hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Star
-                  className={`w-3.5 h-3.5 ${
+                  className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
                     pinned
                       ? 'text-risk-med fill-risk-med'
                       : 'text-text-dim hover:text-text-body'
@@ -194,9 +194,9 @@ export function WalletHeader({
                 onClick={onOpenEdit}
                 title="Edit label, catatan & tag wallet"
                 aria-label="Edit wallet"
-                className="p-1 rounded-[5px] text-text-dim hover:text-text-primary hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="w-8 h-8 sm:w-auto sm:h-auto p-1 rounded-[6px] sm:rounded-[5px] text-text-dim hover:text-text-primary hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer"
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <Pencil className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
             </div>
 
@@ -205,7 +205,7 @@ export function WalletHeader({
                 type="button"
                 onClick={handleCopy}
                 title={`Salin alamat: ${address}`}
-                className="inline-flex items-center gap-1.5 text-text-secondary hover:text-text-primary num-mono transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 py-1 -my-1 text-text-secondary hover:text-text-primary num-mono transition-colors cursor-pointer"
               >
                 <span>{shortenAddress(address, 8, 6)}</span>
                 {copied ? (
@@ -280,13 +280,13 @@ export function WalletHeader({
         {/* External Explorer Ghost Links */}
         <nav
           aria-label="Tautan explorer eksternal"
-          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-text-secondary pt-0.5"
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] sm:text-[11px] text-text-secondary pt-0.5"
         >
           <a
             href={links.arkham}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 hover:text-accent-brand transition-colors"
+            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
           >
             <span>Arkham</span>
             <ExternalLink className="w-2.5 h-2.5 opacity-70" />
@@ -296,7 +296,7 @@ export function WalletHeader({
             href={links.hypurrscan}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 hover:text-accent-brand transition-colors"
+            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
           >
             <span>Hypurrscan</span>
             <ExternalLink className="w-2.5 h-2.5 opacity-70" />
@@ -306,7 +306,7 @@ export function WalletHeader({
             href={links.hyperdash}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 hover:text-accent-brand transition-colors"
+            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
           >
             <span>Hyperdash</span>
             <ExternalLink className="w-2.5 h-2.5 opacity-70" />
@@ -316,7 +316,7 @@ export function WalletHeader({
             href={links.hyperliquid}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 hover:text-accent-brand transition-colors"
+            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
           >
             <span>Explorer</span>
             <ExternalLink className="w-2.5 h-2.5 opacity-70" />

@@ -55,21 +55,7 @@ function getRiskBarSpec(
   };
 }
 
-/**
- * Granular per-coin row subscribing ONLY to `useLiveMid(pos.coin)` so ticking `ETH`
- * never re-renders `BTC`, `SOL`, or `PnlChart`.
- */
-const LivePerpPositionRow = memo(function LivePerpPositionRow({
-  pos,
-  openInfo,
-  isOpenTimesLoading,
-  hideBalances,
-}: {
-  pos: ParsedPerpPosition;
-  openInfo: PositionOpenResult | undefined;
-  isOpenTimesLoading: boolean;
-  hideBalances: boolean;
-}) {
+function useLivePositionSnapshot(pos: ParsedPerpPosition) {
   const rawLiveMid = useLiveMid(pos.coin);
   const parsedLiveMid = rawLiveMid !== undefined ? Number(rawLiveMid) : NaN;
   const hasLiveMid = Number.isFinite(parsedLiveMid) && parsedLiveMid > 0;
@@ -89,6 +75,27 @@ const LivePerpPositionRow = memo(function LivePerpPositionRow({
         liquidationPxRaw: pos.liquidation.liquidationPx,
       })
     : pos.liquidation;
+
+  return { markPx, positionValueUsd, unrealizedPnlUsd, roePct, liquidation };
+}
+
+/**
+ * Granular per-coin desktop table row subscribing ONLY to `useLiveMid(pos.coin)` so ticking `ETH`
+ * never re-renders `BTC`, `SOL`, or `PnlChart`.
+ */
+const LivePerpPositionRow = memo(function LivePerpPositionRow({
+  pos,
+  openInfo,
+  isOpenTimesLoading,
+  hideBalances,
+}: {
+  pos: ParsedPerpPosition;
+  openInfo: PositionOpenResult | undefined;
+  isOpenTimesLoading: boolean;
+  hideBalances: boolean;
+}) {
+  const { markPx, positionValueUsd, unrealizedPnlUsd, roePct, liquidation } =
+    useLivePositionSnapshot(pos);
 
   const isLong = pos.direction === 'LONG';
   const isPnlPos = unrealizedPnlUsd >= 0;
@@ -202,6 +209,116 @@ const LivePerpPositionRow = memo(function LivePerpPositionRow({
   );
 });
 
+const LivePerpPositionCard = memo(function LivePerpPositionCard({
+  pos,
+  openInfo,
+  isOpenTimesLoading,
+  hideBalances,
+}: {
+  pos: ParsedPerpPosition;
+  openInfo: PositionOpenResult | undefined;
+  isOpenTimesLoading: boolean;
+  hideBalances: boolean;
+}) {
+  const { markPx, positionValueUsd, unrealizedPnlUsd, roePct, liquidation } =
+    useLivePositionSnapshot(pos);
+
+  const isLong = pos.direction === 'LONG';
+  const isPnlPos = unrealizedPnlUsd >= 0;
+  const riskSpec = getRiskBarSpec(liquidation.risk, liquidation.distancePct);
+
+  return (
+    <div className="px-4 py-3.5 space-y-2.5">
+      {/* Row 1: Coin + Direction/Lev | Nilai (USD) + uPnL */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[14px] font-semibold text-text-primary">{pos.ticker}</span>
+            <StatusBadge
+              tone={isLong ? 'long' : 'short'}
+              className="text-[9.5px] uppercase tracking-[0.04em] px-1.5 py-0 rounded-[4px]"
+            >
+              {pos.direction} {pos.leverageValue}x
+            </StatusBadge>
+            {pos.isHip3 ? (
+              <span className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(167,139,250,0.13)] text-hip3 text-[9.5px] font-semibold">
+                {pos.hip3Badge}
+              </span>
+            ) : null}
+          </div>
+          <div className="text-[10.5px] text-text-muted capitalize">
+            {pos.isHip3 ? 'HIP-3 Perp' : 'Main Perp'} · {pos.leverageType}
+          </div>
+        </div>
+
+        <div className="text-right num-mono shrink-0">
+          <div className="text-[13.5px] font-semibold text-text-primary">
+            {formatUsd(positionValueUsd, { hideBalances, decimals: 0 })}
+          </div>
+          <div
+            className={`text-[11.5px] font-semibold ${
+              isPnlPos ? 'text-perp-long' : 'text-perp-short'
+            }`}
+          >
+            {formatUsd(unrealizedPnlUsd, { signed: true, hideBalances })} ({formatPct(roePct)})
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: Separated Entry | Mark | Margin */}
+      <div className="grid grid-cols-3 gap-2 rounded-[6px] bg-surface-plot/70 border border-white/[0.05] px-2.5 py-2 num-mono">
+        <div className="min-w-0">
+          <div className="text-[9.5px] text-text-muted font-sans">Entry</div>
+          <div className="text-[11.5px] text-text-secondary truncate">
+            {formatPrice(pos.entryPx)}
+          </div>
+        </div>
+        <div className="min-w-0">
+          <div className="text-[9.5px] text-text-muted font-sans">Mark</div>
+          <div className="text-[11.5px] font-semibold text-text-primary truncate">
+            {formatPrice(markPx)}
+          </div>
+        </div>
+        <div className="min-w-0 text-right">
+          <div className="text-[9.5px] text-text-muted font-sans">Margin</div>
+          <div className="text-[11.5px] text-text-body truncate">
+            {formatCompactUsd(pos.marginUsedUsd, { hideBalances })}
+          </div>
+        </div>
+      </div>
+
+      {/* Row 3: Liquidation Risk | Open Duration */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] num-mono">
+        {riskSpec && liquidation.liquidationPx !== null ? (
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-text-muted font-sans">Liq</span>
+            <span className="text-text-body font-medium">
+              {formatPrice(liquidation.liquidationPx)}
+            </span>
+            <span className="text-text-muted">{liquidation.distanceDisplay}</span>
+            <StatusBadge
+              tone={riskSpec.tone}
+              className="text-[9px] px-1.5 py-0 rounded-[4px]"
+            >
+              {riskSpec.label}
+            </StatusBadge>
+          </div>
+        ) : (
+          <span className="text-text-dim font-sans">Liq —</span>
+        )}
+
+        <span className="text-text-muted text-[10.5px] shrink-0">
+          {openInfo && openInfo.status === 'known'
+            ? openInfo.durationDisplay
+            : isOpenTimesLoading
+              ? 'Memuat...'
+              : 'Est.'}
+        </span>
+      </div>
+    </div>
+  );
+});
+
 export function PerpPositionsTable({
   positions,
   positionOpenMap,
@@ -222,38 +339,54 @@ export function PerpPositionsTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[980px] border-collapse">
-        <thead>
-          <tr className="h-[36px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
-            <th className="pl-5 pr-2 text-left">Koin</th>
-            <th className="px-2 text-left">Arah &amp; Lev</th>
-            <th className="px-2 text-right">Nilai (USD)</th>
-            <th className="px-2 text-right" title="Harga masuk rata-rata">
-              Entry
-            </th>
-            <th className="px-2 text-right" title="Harga pasar terkini (live)">
-              Mark
-            </th>
-            <th className="px-2 text-right">Margin</th>
-            <th className="pl-4 pr-2 text-left">Liq. Price &amp; Risk</th>
-            <th className="px-2 text-right">Unrealized PnL</th>
-            <th className="px-2 text-right">Dibuka Sejak (WIB)</th>
-            <th className="pl-2 pr-5 text-right">Lama</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-white/[0.05]">
-          {positions.map((pos) => (
-            <LivePerpPositionRow
-              key={`${pos.dex || 'main'}:${pos.coin}`}
-              pos={pos}
-              openInfo={positionOpenMap[pos.coin]}
-              isOpenTimesLoading={isOpenTimesLoading}
-              hideBalances={hideBalances}
-            />
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      {/* Desktop Table (md+) */}
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full min-w-[980px] border-collapse">
+          <thead>
+            <tr className="h-[36px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+              <th className="pl-5 pr-2 text-left">Koin</th>
+              <th className="px-2 text-left">Arah &amp; Lev</th>
+              <th className="px-2 text-right">Nilai (USD)</th>
+              <th className="px-2 text-right" title="Harga masuk rata-rata">
+                Entry
+              </th>
+              <th className="px-2 text-right" title="Harga pasar terkini (live)">
+                Mark
+              </th>
+              <th className="px-2 text-right">Margin</th>
+              <th className="pl-4 pr-2 text-left">Liq. Price &amp; Risk</th>
+              <th className="px-2 text-right">Unrealized PnL</th>
+              <th className="px-2 text-right">Dibuka Sejak (WIB)</th>
+              <th className="pl-2 pr-5 text-right">Lama</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.05]">
+            {positions.map((pos) => (
+              <LivePerpPositionRow
+                key={`${pos.dex || 'main'}:${pos.coin}`}
+                pos={pos}
+                openInfo={positionOpenMap[pos.coin]}
+                isOpenTimesLoading={isOpenTimesLoading}
+                hideBalances={hideBalances}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Mobile Stacked Cards (< md, zero horizontal overflow at 390px) */}
+      <div className="md:hidden divide-y divide-white/[0.06]">
+        {positions.map((pos) => (
+          <LivePerpPositionCard
+            key={`mob:${pos.dex || 'main'}:${pos.coin}`}
+            pos={pos}
+            openInfo={positionOpenMap[pos.coin]}
+            isOpenTimesLoading={isOpenTimesLoading}
+            hideBalances={hideBalances}
+          />
+        ))}
+      </div>
+    </>
   );
 }

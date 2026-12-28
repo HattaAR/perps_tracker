@@ -54,10 +54,10 @@ export function OverviewTickerStrip({
   return (
     <section
       aria-label="Ticker Ringkasan Overview"
-      className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08]"
+      className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 divide-white/[0.08]"
     >
       {/* Cell 1: Perp Long */}
-      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0 sm:border-b xl:border-b-0 border-white/[0.08]">
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0 sm:border-r sm:border-b xl:border-b-0 border-white/[0.08]">
         <div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13.5px] font-semibold text-text-primary truncate">
@@ -74,7 +74,7 @@ export function OverviewTickerStrip({
           <HeroNumber value={kpis.perpLongUsd} hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
           <span className="text-text-muted truncate">Porsi Eksposur</span>
           <span className="num-mono font-semibold text-perp-long shrink-0">
             ▲ {kpis.longPct.toFixed(1)}%
@@ -83,7 +83,7 @@ export function OverviewTickerStrip({
       </div>
 
       {/* Cell 2: Perp Short */}
-      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0 sm:border-b xl:border-b-0 border-white/[0.08]">
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0 sm:border-b xl:border-r xl:border-b-0 border-white/[0.08]">
         <div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13.5px] font-semibold text-text-primary truncate">
@@ -102,7 +102,7 @@ export function OverviewTickerStrip({
           <HeroNumber value={kpis.perpShortUsd} hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
           <span className="text-text-muted num-mono truncate">
             uPnL{' '}
             <span
@@ -120,7 +120,7 @@ export function OverviewTickerStrip({
       </div>
 
       {/* Cell 3: Net Spot Flow (WIB) */}
-      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0 sm:border-r border-white/[0.08]">
         <div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13.5px] font-semibold text-text-primary truncate">
@@ -146,7 +146,7 @@ export function OverviewTickerStrip({
           <HeroNumber value={kpis.netSpotFlowTodayUsd} signed hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
           <span className="text-text-muted num-mono truncate">
             Spot{' '}
             <span
@@ -173,7 +173,7 @@ export function OverviewTickerStrip({
       {/* Cell 4: Realized PnL (WIB) */}
       <div
         data-testid="overview-kpi-realized"
-        className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0"
+        className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
@@ -208,7 +208,7 @@ export function OverviewTickerStrip({
           <HeroNumber value={realizedVal} signed hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
           <span className="inline-flex items-center gap-1 text-text-muted truncate">
             <Info className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="truncate">{kpis.fundingExcludedDisclosure}</span>

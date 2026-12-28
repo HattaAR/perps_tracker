@@ -165,11 +165,12 @@ export const PnlChart = memo(function PnlChart({
           ariaLabel="Rentang waktu grafik PnL"
           size="xs"
           accentActive
+          className="w-full sm:w-auto grid grid-cols-4 sm:inline-flex"
         />
       </div>
 
       {/* Coral-Orange (#E8633A) Line + Smooth Vertical Gradient Area Chart */}
-      <div className="h-[224px] w-full rounded-[6px] bg-surface-plot/70 border border-white/[0.04] px-2 pt-3 pb-1">
+      <div className="h-[196px] sm:h-[224px] w-full rounded-[6px] bg-surface-plot/70 border border-white/[0.04] px-1.5 sm:px-2 pt-3 pb-1 overflow-hidden">
         {points.length < 2 ? (
           <div className="h-full flex items-center justify-center text-[12px] text-text-muted">
             Belum ada riwayat grafik PnL yang cukup untuk periode ini.
@@ -203,11 +204,11 @@ export const PnlChart = memo(function PnlChart({
               <YAxis
                 axisLine={false}
                 tickLine={false}
-                width={62}
+                width={52}
                 tickFormatter={(val: number) =>
                   hideBalances ? '•••' : formatCompactUsd(val, { signed: true })
                 }
-                tick={{ fill: '#767D8B', fontSize: 10.5, fontFamily: 'IBM Plex Mono' }}
+                tick={{ fill: '#767D8B', fontSize: 10, fontFamily: 'IBM Plex Mono' }}
               />
               <Tooltip
                 cursor={{

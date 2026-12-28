@@ -32,7 +32,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-[360px] w-[calc(100vw-2rem)] sm:w-full pointer-events-none"
+      className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] lg:bottom-4 right-3 sm:right-4 z-50 flex flex-col gap-2 max-w-[360px] w-[calc(100vw-1.5rem)] sm:w-full pointer-events-none"
     >
       {toasts.map((toast) => (
         <div

@@ -25,11 +25,19 @@ import type {
   WalletStatusBadge,
   WatchlistWalletRecord,
 } from '../../db/trackerDb';
+import type { SweepIntervalMode } from '../../services/sweepEngine';
 import { formatCompactUsd, shortenAddress } from '../../utils/format';
 import { formatWibTime } from '../../utils/timeWib';
-import { Button, SearchInput, StatusBadge } from '../ui/Primitives';
+import { Button, SearchInput, SegmentedControl, StatusBadge, type SegmentedOption } from '../ui/Primitives';
 import { HeroNumber } from '../wallet/HeroNumber';
 import type { AppActiveView } from './AppTopBar';
+
+const MOBILE_INTERVAL_OPTIONS: readonly SegmentedOption<SweepIntervalMode>[] = [
+  { value: '1m', label: '1m' },
+  { value: '2m', label: '2m' },
+  { value: '5m', label: '5m' },
+  { value: 'manual', label: 'Manual' },
+];
 
 export interface WatchlistRightRailProps {
   activeView: AppActiveView;
@@ -53,6 +61,8 @@ export interface WatchlistRightRailProps {
   filter: WatchlistFilterMode;
   sortBy: WatchlistSortMode;
   mobileDrawerOpen: boolean;
+  sweepIntervalMode?: SweepIntervalMode;
+  onChangeSweepIntervalMode?: (mode: SweepIntervalMode) => void;
   onCloseMobileDrawer: () => void;
   onSelectAddress: (address: string) => void;
   onSelectPriorityPosition: (address: string) => void;
@@ -231,7 +241,7 @@ function VirtualWatchlistRows({
           </div>
 
           {/* Col 3: uPnL / Arah */}
-          <div className="text-right num-mono min-w-0 pr-0 group-hover:pr-6 transition-[padding]">
+          <div className="text-right num-mono min-w-0 pr-8 [@media(hover:hover)]:pr-0 group-hover:pr-6 transition-[padding]">
             {uPnl !== null && Math.abs(uPnl) > 1e-6 ? (
               <div
                 title="Unrealized PnL berdasarkan snapshot terakhir"
@@ -250,7 +260,7 @@ function VirtualWatchlistRows({
           </div>
         </button>
 
-        {/* Subtle Hover Edit Button */}
+        {/* Subtle Hover Edit Button (visible on touch inside drawer via opacity-100 on mobile? Keep clean in row right or drawer) */}
         <button
           type="button"
           onClick={(e) => {
@@ -259,7 +269,7 @@ function VirtualWatchlistRows({
           }}
           title={`Edit ${wallet.label}`}
           aria-label={`Edit ${wallet.label}`}
-          className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute right-2.5 w-6 h-6 rounded-[5px] bg-surface-panel border border-border-default flex items-center justify-center text-text-secondary hover:text-text-primary transition-opacity cursor-pointer"
+          className="opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-surface-elevated absolute right-2 w-7 h-7 sm:w-6 sm:h-6 rounded-[5px] bg-surface-panel border border-border-default flex items-center justify-center text-text-secondary hover:text-text-primary transition-opacity cursor-pointer"
         >
           <Pencil className="w-3 h-3" />
         </button>
@@ -342,6 +352,8 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
   filter,
   sortBy,
   mobileDrawerOpen,
+  sweepIntervalMode,
+  onChangeSweepIntervalMode,
   onCloseMobileDrawer,
   onSelectAddress,
   onSelectPriorityPosition,
@@ -523,7 +535,7 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
                 value={sortBy}
                 onChange={(e) => onChangeSort(e.target.value as WatchlistSortMode)}
                 aria-label="Urutkan watchlist"
-                className="appearance-none bg-surface-input border border-border-default hover:border-border-strong rounded-[5px] pl-2 pr-6 py-0.5 text-[10.5px] font-medium text-text-secondary hover:text-text-primary cursor-pointer"
+                className="appearance-none bg-surface-input border border-border-default hover:border-border-strong rounded-[5px] pl-2.5 pr-7 sm:pl-2 sm:pr-6 py-1.5 sm:py-0.5 text-[16px] sm:text-[10.5px] font-medium text-text-secondary hover:text-text-primary cursor-pointer"
               >
                 {(Object.keys(SORT_LABELS) as WatchlistSortMode[]).map((key) => (
                   <option key={key} value={key} className="bg-surface-panel text-text-primary">
@@ -571,7 +583,7 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
               aria-label="Filter daftar watchlist"
               size="xs"
             />
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5 sm:gap-1 overflow-x-auto no-scrollbar">
               {(
                 [
                   { id: 'ALL', label: 'Semua' },
@@ -587,7 +599,7 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
                     key={item.id}
                     type="button"
                     onClick={() => onChangeFilter(item.id)}
-                    className={`h-[24px] px-2 rounded-[5px] text-[10.5px] transition-colors cursor-pointer ${
+                    className={`h-[32px] sm:h-[24px] px-3 sm:px-2 rounded-[6px] sm:rounded-[5px] text-[12px] sm:text-[10.5px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-surface-elevated border border-border-default text-text-primary font-semibold'
                         : 'border border-transparent text-text-muted hover:text-text-primary'
@@ -658,154 +670,170 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
 
   return (
     <>
-      {/* Docked Right Rail (Desktop lg+ right 28% column; on mobile stacks cleanly with Hero + Actions + Prioritas) */}
-      <aside
-        aria-label="Panel Samping Watchlist & Aksi Cepat"
-        className="bg-rail flex flex-col divide-y divide-white/[0.08] min-w-0"
+      {/* TOP BLOCK: Hero Equity + 2×2 Actions — FIRST on mobile (order-1), Right Rail Row 1 on lg+ */}
+      <section
+        aria-label="Ringkasan Ekuitas dan Aksi Cepat"
+        data-testid="overview-kpi-equity"
+        className="order-1 lg:order-none lg:col-start-2 lg:row-start-1 bg-rail border-b border-white/[0.08] p-4 sm:p-5 space-y-3.5 min-w-0"
       >
-        {/* TOP BLOCK: Hero Equity + Timestamp/Refresh + 2×2 Read-Only Button Grid */}
-        <div
-          className="p-4 sm:p-5 space-y-3.5"
-          data-testid="overview-kpi-equity"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <h2 className="text-[13.5px] font-semibold text-text-body truncate">
-                {isWalletMode ? 'Ekuitas Wallet' : 'Total Ekuitas Watchlist'}
-              </h2>
-              {!isWalletMode && isPositionsProvisional ? (
-                <StatusBadge
-                  tone="provisional"
-                  className="text-[9.5px] px-1.5 py-0"
-                  title="Sapuan latar belakang masih berjalan atau belum mencakup seluruh watchlist."
-                >
-                  Sementara
-                </StatusBadge>
-              ) : null}
-              {isWalletMode && activeWalletIncomplete ? (
-                <StatusBadge tone="provisional" className="text-[9.5px] px-1.5 py-0">
-                  Belum lengkap
-                </StatusBadge>
-              ) : null}
-            </div>
-
-            <span className="px-2 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[10.5px] font-medium text-text-secondary num-mono shrink-0">
-              {isWalletMode
-                ? (activeWalletModeLabel ?? 'Hyperliquid')
-                : `${positionsSyncedCount}/${wallets.length} wallet`}
-            </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h2 className="text-[13.5px] font-semibold text-text-body truncate">
+              {isWalletMode ? 'Ekuitas Wallet' : 'Total Ekuitas Watchlist'}
+            </h2>
+            {!isWalletMode && isPositionsProvisional ? (
+              <StatusBadge
+                tone="provisional"
+                className="text-[9.5px] px-1.5 py-0"
+                title="Sapuan latar belakang masih berjalan atau belum mencakup seluruh watchlist."
+              >
+                Sementara
+              </StatusBadge>
+            ) : null}
+            {isWalletMode && activeWalletIncomplete ? (
+              <StatusBadge tone="provisional" className="text-[9.5px] px-1.5 py-0">
+                Belum lengkap
+              </StatusBadge>
+            ) : null}
           </div>
 
-          {/* Big Hero Monospace Value */}
-          <div className="space-y-1.5">
-            <div className="text-[28px] sm:text-[30px] leading-[34px] font-bold text-text-primary truncate">
-              <HeroNumber value={heroValue} hideBalances={hideBalances} />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
-              <div className="flex items-center gap-2 num-mono">
-                <span>
-                  {latestSyncMs
-                    ? `${formatWibTime(latestSyncMs).replace(' WIB', '')} WIB`
-                    : 'Menunggu sinkronisasi'}
-                </span>
-                {isLeader ? (
-                  <button
-                    type="button"
-                    onClick={onRefreshPrimary}
-                    disabled={wallets.length === 0}
-                    className="inline-flex items-center gap-1 text-text-secondary hover:text-text-primary transition-colors cursor-pointer disabled:opacity-40 font-sans"
-                  >
-                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                    <span>Refresh</span>
-                  </button>
-                ) : (
-                  <span className="text-text-dim font-sans">Read-Cache</span>
-                )}
-              </div>
-
-              {!isWalletMode && (excludeMarketMakers && mmWalletCount > 0) ? (
-                <span className="text-[10.5px] text-text-muted">
-                  penuh (termasuk {mmWalletCount} MM)
-                </span>
-              ) : !isWalletMode && incompleteBalanceCount > 0 ? (
-                <span className="text-[10.5px] text-incomplete">
-                  {incompleteBalanceCount} belum lengkap
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          {/* 2×2 Read-Only Action Button Grid (mirrors reference 2×2 action grid geometry) */}
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
-            {/* Top-Left: Solid Coral-Orange Primary CTA */}
-            <button
-              type="button"
-              onClick={onOpenAddModal}
-              className="h-[42px] px-3 rounded-[7px] bg-accent-cta hover:bg-accent-cta-hover active:bg-accent-cta-active text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Tambah Wallet</span>
-            </button>
-
-            {/* Top-Right: Matte Charcoal Toggle — Kecualikan MM */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={excludeMarketMakers}
-              onClick={onToggleExcludeMarketMakers}
-              className={`h-[42px] px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                excludeMarketMakers
-                  ? 'bg-surface-elevated border-accent-brand-border text-text-primary'
-                  : 'bg-surface-elevated/70 border-border-default text-text-secondary hover:bg-surface-hover hover:text-text-primary'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  excludeMarketMakers ? 'bg-accent-brand' : 'bg-text-dim'
-                }`}
-              />
-              <ShieldOff className="w-3.5 h-3.5 shrink-0 opacity-75 hidden sm:inline" aria-hidden="true" />
-              <span>Kecualikan MM</span>
-            </button>
-
-            {/* Bottom-Left: Matte Charcoal — Export / Import */}
-            <button
-              type="button"
-              onClick={onOpenBackupModal}
-              className="h-[40px] px-3 rounded-[7px] bg-surface-elevated hover:bg-surface-hover border border-border-default hover:border-border-strong text-[12px] font-medium text-text-body hover:text-text-primary inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowDownUp className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
-              <span>Export / Import</span>
-            </button>
-
-            {/* Bottom-Right: Matte Charcoal — Edit Wallet (Detail) / Filter Watchlist (Overview) */}
-            <button
-              type="button"
-              onClick={handleFourthButtonClick}
-              className={`h-[40px] px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                !isWalletMode && showFilterControls
-                  ? 'bg-surface-hover border-border-strong text-text-primary'
-                  : 'bg-surface-elevated hover:bg-surface-hover border-border-default hover:border-border-strong text-text-body hover:text-text-primary'
-              }`}
-            >
-              {isWalletMode ? (
-                <>
-                  <Pencil className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
-                  <span>Edit Wallet</span>
-                </>
-              ) : (
-                <>
-                  <Filter className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
-                  <span>Filter Watchlist</span>
-                </>
-              )}
-            </button>
-          </div>
+          <span className="px-2 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[10.5px] font-medium text-text-secondary num-mono shrink-0">
+            {isWalletMode
+              ? (activeWalletModeLabel ?? 'Hyperliquid')
+              : `${positionsSyncedCount}/${wallets.length} wallet`}
+          </span>
         </div>
 
-        {/* MIDDLE BLOCK: Watchlist (Desktop lg+ inline; on mobile accessible via Top Bar Watchlist Drawer) */}
+        {/* Big Hero Monospace Value */}
+        <div className="space-y-1.5">
+          <div className="text-[28px] sm:text-[30px] leading-[34px] font-bold text-text-primary truncate">
+            <HeroNumber value={heroValue} hideBalances={hideBalances} />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+            <div className="flex items-center gap-2 num-mono">
+              <span>
+                {latestSyncMs
+                  ? `${formatWibTime(latestSyncMs).replace(' WIB', '')} WIB`
+                  : 'Menunggu sinkronisasi'}
+              </span>
+              {isLeader ? (
+                <button
+                  type="button"
+                  onClick={onRefreshPrimary}
+                  disabled={wallets.length === 0}
+                  className="inline-flex items-center gap-1 py-1 -my-1 text-text-secondary hover:text-text-primary transition-colors cursor-pointer disabled:opacity-40 font-sans"
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  <span>Refresh</span>
+                </button>
+              ) : (
+                <span className="text-text-dim font-sans">Read-Cache</span>
+              )}
+            </div>
+
+            {!isWalletMode && (excludeMarketMakers && mmWalletCount > 0) ? (
+              <span className="text-[10.5px] text-text-muted">
+                penuh (termasuk {mmWalletCount} MM)
+              </span>
+            ) : !isWalletMode && incompleteBalanceCount > 0 ? (
+              <span className="text-[10.5px] text-incomplete">
+                {incompleteBalanceCount} belum lengkap
+              </span>
+            ) : null}
+          </div>
+
+          {/* Mobile-only compact Sweep Interval selector (keeps mobile Top Bar super slim) */}
+          {isLeader && sweepIntervalMode && onChangeSweepIntervalMode ? (
+            <div className="lg:hidden pt-1 flex items-center justify-between gap-2">
+              <span className="text-[10.5px] text-text-muted">Interval Sapuan</span>
+              <SegmentedControl
+                options={MOBILE_INTERVAL_OPTIONS}
+                value={sweepIntervalMode}
+                onChange={onChangeSweepIntervalMode}
+                ariaLabel="Interval sapuan otomatis mobile"
+                size="xs"
+                accentActive
+              />
+            </div>
+          ) : null}
+        </div>
+
+        {/* 2×2 Read-Only Action Button Grid (comfortable 44–46px height on mobile) */}
+        <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+          {/* Top-Left: Solid Coral-Orange Primary CTA */}
+          <button
+            type="button"
+            onClick={onOpenAddModal}
+            className="h-[44px] lg:h-[42px] px-2.5 sm:px-3 rounded-[7px] bg-accent-cta hover:bg-accent-cta-hover active:bg-accent-cta-active text-white text-[12px] sm:text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Tambah Wallet</span>
+          </button>
+
+          {/* Top-Right: Matte Charcoal Toggle — Kecualikan MM */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={excludeMarketMakers}
+            onClick={onToggleExcludeMarketMakers}
+            className={`h-[44px] lg:h-[42px] px-2.5 sm:px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              excludeMarketMakers
+                ? 'bg-surface-elevated border-accent-brand-border text-text-primary'
+                : 'bg-surface-elevated/70 border-border-default text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                excludeMarketMakers ? 'bg-accent-brand' : 'bg-text-dim'
+              }`}
+            />
+            <ShieldOff className="w-3.5 h-3.5 shrink-0 opacity-75 hidden sm:inline" aria-hidden="true" />
+            <span>Kecualikan MM</span>
+          </button>
+
+          {/* Bottom-Left: Matte Charcoal — Export / Import */}
+          <button
+            type="button"
+            onClick={onOpenBackupModal}
+            className="h-[44px] lg:h-[40px] px-2.5 sm:px-3 rounded-[7px] bg-surface-elevated hover:bg-surface-hover border border-border-default hover:border-border-strong text-[12px] font-medium text-text-body hover:text-text-primary inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowDownUp className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
+            <span>Export / Import</span>
+          </button>
+
+          {/* Bottom-Right: Matte Charcoal — Edit Wallet (Detail) / Filter Watchlist (Overview) */}
+          <button
+            type="button"
+            onClick={handleFourthButtonClick}
+            className={`h-[44px] lg:h-[40px] px-2.5 sm:px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              !isWalletMode && showFilterControls
+                ? 'bg-surface-hover border-border-strong text-text-primary'
+                : 'bg-surface-elevated hover:bg-surface-hover border-border-default hover:border-border-strong text-text-body hover:text-text-primary'
+            }`}
+          >
+            {isWalletMode ? (
+              <>
+                <Pencil className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
+                <span>Edit Wallet</span>
+              </>
+            ) : (
+              <>
+                <Filter className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
+                <span>Filter Watchlist</span>
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* LOWER RAIL BLOCK: Virtualized Watchlist (lg+) + Prioritas Cepat (all viewports, after <main> on mobile) */}
+      <aside
+        aria-label="Panel Watchlist dan Prioritas Cepat"
+        className="order-3 lg:order-none lg:col-start-2 lg:row-start-2 bg-rail border-t lg:border-t-0 border-white/[0.08] flex flex-col divide-y divide-white/[0.08] min-w-0"
+      >
+        {/* MIDDLE BLOCK: Watchlist (Desktop lg+ inline; on mobile accessible via Bottom Sheet Drawer) */}
         <div className="hidden lg:block">{renderWatchlistBlock(false)}</div>
 
         {/* BOTTOM BLOCK: Prioritas Cepat (Top 5 Liq Risk / Largest Open Positions) */}
@@ -836,7 +864,7 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
                   key={item.key}
                   type="button"
                   onClick={() => onSelectPriorityPosition(item.walletAddress)}
-                  className="w-full px-4 py-2.5 grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] items-center gap-2 text-left hover:bg-surface-hover/55 transition-colors cursor-pointer"
+                  className="w-full px-4 py-3 lg:py-2.5 grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] items-center gap-2 text-left hover:bg-surface-hover/55 active:bg-surface-hover/80 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span
@@ -850,24 +878,24 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
                       aria-hidden="true"
                     />
                     <div className="min-w-0">
-                      <div className="text-[12px] font-semibold text-text-primary truncate">
+                      <div className="text-[12.5px] lg:text-[12px] font-semibold text-text-primary truncate">
                         {item.ticker}
                       </div>
-                      <div className="text-[10px] text-text-muted truncate">
+                      <div className="text-[10.5px] lg:text-[10px] text-text-muted truncate">
                         {item.walletLabel}
                       </div>
                     </div>
                   </div>
 
-                  <div className="text-right text-[11.5px] font-semibold text-text-body num-mono truncate">
+                  <div className="text-right text-[12px] lg:text-[11.5px] font-semibold text-text-body num-mono truncate">
                     {formatCompactUsd(item.sizeUsd, { hideBalances })}
                   </div>
 
                   <div className="text-right num-mono min-w-0">
-                    <div className={`text-[11.5px] font-semibold truncate ${item.metricClass}`}>
+                    <div className={`text-[12px] lg:text-[11.5px] font-semibold truncate ${item.metricClass}`}>
                       {item.metricText}
                     </div>
-                    <div className="text-[9.5px] text-text-muted truncate">
+                    <div className="text-[10px] lg:text-[9.5px] text-text-muted truncate">
                       {item.subText}
                     </div>
                   </div>
@@ -878,29 +906,34 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
         </div>
       </aside>
 
-      {/* Mobile Watchlist Slide-Over Drawer (< lg / 390px) */}
+      {/* Mobile Watchlist Bottom Sheet (< sm) / Slide-Over Drawer (sm..md) */}
       {mobileDrawerOpen ? (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Watchlist Drawer"
           data-testid="mobile-watchlist-drawer"
-          className="lg:hidden fixed inset-0 z-50 flex"
+          className="lg:hidden fixed inset-0 z-50 flex items-end sm:items-stretch justify-center sm:justify-start"
         >
           <div
             onClick={onCloseMobileDrawer}
             className="fixed inset-0 bg-black/75"
           />
-          <aside className="relative z-10 w-[88vw] max-w-[340px] h-full bg-rail border-r border-white/[0.10] flex flex-col">
-            <div className="h-[52px] px-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+          <aside className="relative z-10 w-full sm:w-[350px] h-[86dvh] sm:h-dvh rounded-t-[14px] sm:rounded-none bg-rail border-t sm:border-t-0 sm:border-r border-white/[0.12] flex flex-col overflow-hidden">
+            {/* Subtle bottom-sheet grab handle on < sm */}
+            <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
+            </div>
+
+            <div className="h-[48px] sm:h-[52px] px-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <span className="w-5 h-5 rounded-[5px] bg-accent-brand inline-flex items-center justify-center">
                   <span className="w-2.5 h-0.5 rounded-full bg-white" />
                 </span>
-                <span className="text-[14px] font-bold text-text-primary">
+                <span className="text-[14.5px] font-bold text-text-primary">
                   HL·TRACK
                 </span>
-                <span className="text-[11px] text-text-muted num-mono">
+                <span className="text-[11.5px] text-text-muted num-mono">
                   ({wallets.length})
                 </span>
               </div>
@@ -908,29 +941,31 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
                 type="button"
                 onClick={onCloseMobileDrawer}
                 aria-label="Tutup Watchlist Drawer"
-                className="w-7 h-7 rounded-[6px] hover:bg-white/[0.06] flex items-center justify-center text-text-secondary hover:text-text-primary cursor-pointer"
+                className="w-9 h-9 rounded-[7px] hover:bg-white/[0.06] flex items-center justify-center text-text-secondary hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {renderWatchlistBlock(true)}
+            <div className="flex-1 min-h-0 flex flex-col overscroll-contain">
+              {renderWatchlistBlock(true)}
+            </div>
 
-            <div className="p-3 border-t border-white/[0.08] grid grid-cols-2 gap-2 shrink-0">
+            <div className="px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-white/[0.08] grid grid-cols-2 gap-2 shrink-0 bg-rail">
               <Button
                 variant="primary"
-                size="sm"
+                size="md"
                 onClick={() => {
                   onCloseMobileDrawer();
                   onOpenAddModal();
                 }}
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah</span>
+                <Plus className="w-4 h-4" />
+                <span>Tambah Wallet</span>
               </Button>
               <Button
                 variant="secondary"
-                size="sm"
+                size="md"
                 onClick={() => {
                   onCloseMobileDrawer();
                   onOpenBackupModal();

@@ -24,6 +24,7 @@ import type { SweepIntervalMode } from './services/sweepEngine';
 import { MAX_WS_USER_FILLS_SUBSCRIPTIONS } from './services/wsManager';
 import {
   AppTopBar,
+  MobileBottomNav,
   type AppActiveView,
   type TopNavSection,
 } from './components/layout/AppTopBar';
@@ -600,7 +601,7 @@ export function App() {
     wallets.length > 0 && overviewSnapshotSummary.positionsSyncedCount < wallets.length;
 
   return (
-    <div className="min-h-screen bg-canvas text-text-primary flex flex-col overflow-x-clip">
+    <div className="min-h-screen bg-canvas text-text-primary flex flex-col overflow-x-clip pb-[calc(64px+env(safe-area-inset-bottom))] lg:pb-0">
       {/* Full-Width 56px Top Navigation Bar (NO left sidebar) */}
       <AppTopBar
         activeSection={topNavSection}
@@ -634,10 +635,12 @@ export function App() {
         <PassiveModeBanner onTakeOver={handleTakeOverLeadership} />
       ) : null}
 
-      {/* Welded 2-Column Asymmetric Bento Grid (Desktop: ~72% Left | ~28% Docked Right Rail) */}
-      <div className="flex-1 w-full max-w-[1600px] mx-auto lg:border-x border-white/[0.08] grid grid-cols-1 lg:grid-cols-[minmax(0,72fr)_minmax(310px,28fr)] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08]">
-        {/* LEFT COLUMN (~72%) — Unified 3-Row Bento Workspace */}
-        <main className="bg-surface-panel min-w-0 flex flex-col">
+      {/* Welded 2-Column Asymmetric Bento Grid:
+          - Mobile (< lg): Hero Equity + 2×2 Actions (order-1) -> Main Content (order-2) -> Prioritas Cepat (order-3)
+          - Desktop (lg+): ~72% Left Main (col 1, spanning 2 rows) | ~28% Docked Right Rail (col 2) */}
+      <div className="flex-1 w-full max-w-[1600px] mx-auto lg:border-x border-white/[0.08] flex flex-col lg:grid lg:grid-cols-[minmax(0,72fr)_minmax(310px,28fr)] lg:grid-rows-[auto_1fr]">
+        {/* LEFT COLUMN (~72% on lg+, order-2 on mobile below Hero+Actions) */}
+        <main className="order-2 lg:order-none lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:border-r lg:border-white/[0.08] bg-surface-panel min-w-0 flex flex-col">
           {activeView === 'overview' ? (
             <OverviewPage
               wallets={wallets}
@@ -822,6 +825,8 @@ export function App() {
           filter={uiPrefs.sidebarFilter as WatchlistFilterMode}
           sortBy={uiPrefs.sortBy as WatchlistSortMode}
           mobileDrawerOpen={isMobileDrawerOpen}
+          sweepIntervalMode={sweepIntervalMode}
+          onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
           onCloseMobileDrawer={handleCloseMobileDrawer}
           onSelectAddress={handleSelectAddress}
           onSelectPriorityPosition={handleSelectAddress}
@@ -858,6 +863,14 @@ export function App() {
         onClose={handleCloseBackupModal}
         onExportJson={exportJson}
         onImportJson={handleImportJson}
+      />
+
+      <MobileBottomNav
+        activeSection={topNavSection}
+        walletsCount={wallets.length}
+        highLiqRiskCount={overviewSnapshotSummary.highLiqRiskPositionCount}
+        onSelectSection={handleSelectTopSection}
+        onOpenWatchlist={handleOpenMobileDrawer}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

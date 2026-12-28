@@ -65,7 +65,7 @@ export function OverviewLiqRiskTable({
           role="switch"
           aria-checked={includeMediumRisk}
           onClick={() => setIncludeMediumRisk((prev) => !prev)}
-          className={`h-[26px] px-2.5 rounded-[6px] border inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+          className={`h-[34px] sm:h-[26px] px-3 sm:px-2.5 rounded-[6px] border inline-flex items-center gap-1.5 text-[11.5px] sm:text-[11px] font-medium transition-colors cursor-pointer ${
             includeMediumRisk
               ? 'bg-[#221A0E] border-[#E5A93B]/40 text-[#FDE68A]'
               : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
@@ -217,12 +217,16 @@ export function OverviewLiqRiskTable({
           <div className="md:hidden divide-y divide-white/[0.05]">
             {riskyPositions.map((pos) => {
               const isHigh = pos.risk === 'HIGH';
+              const dangerFillPct = Math.max(
+                12,
+                Math.min(100, Math.round((1 - Math.min(pos.distancePct, 10) / 10) * 100)),
+              );
               return (
                 <button
                   key={`mob:${pos.walletAddress}:${pos.coin}`}
                   type="button"
                   onClick={() => onSelectWalletPerp(pos.walletAddress)}
-                  className="w-full text-left px-4 py-3 space-y-1.5 hover:bg-white/[0.025] transition-colors cursor-pointer"
+                  className="w-full text-left px-4 py-3.5 space-y-2 hover:bg-white/[0.025] active:bg-white/[0.045] transition-colors cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -260,9 +264,17 @@ export function OverviewLiqRiskTable({
                       </div>
                     </div>
                   </div>
-                  <div className="text-[10.5px] text-text-muted num-mono">
-                    Mark {formatPrice(pos.markPx)} ·{' '}
-                    <span className="text-perp-short">Liq {formatPrice(pos.liquidationPx)}</span>
+                  <div className="flex items-center justify-between gap-3 text-[10.5px] num-mono">
+                    <span className="text-text-muted truncate">
+                      Mark {formatPrice(pos.markPx)} ·{' '}
+                      <span className="text-perp-short">Liq {formatPrice(pos.liquidationPx)}</span>
+                    </span>
+                    <div className="w-[54px] h-[5px] rounded-full bg-surface-elevated overflow-hidden shrink-0">
+                      <div
+                        className={`h-full rounded-full ${isHigh ? 'bg-risk-high' : 'bg-risk-med'}`}
+                        style={{ width: `${dangerFillPct}%` }}
+                      />
+                    </div>
                   </div>
                 </button>
               );

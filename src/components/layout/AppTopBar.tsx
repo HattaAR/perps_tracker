@@ -8,15 +8,20 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
+  Activity,
   Eye,
   EyeOff,
+  LayoutGrid,
+  List,
   Lock,
   Menu,
   Plus,
   RefreshCw,
   Search,
+  ShieldAlert,
   Square,
   Star,
+  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -192,7 +197,28 @@ const TopBarSweepControls = memo(function TopBarSweepControls({
         )}
       </Button>
 
-      {/* Leader / Passive Status Badge */}
+      {/* Compact mobile live/passive indicator (< sm) */}
+      <span
+        title={progressSummary}
+        className="sm:hidden inline-flex items-center justify-center h-[36px] w-[28px] rounded-[7px] bg-surface-elevated border border-border-default shrink-0"
+      >
+        <span
+          className={`w-2 h-2 rounded-full ${
+            !isLeader
+              ? 'bg-risk-med'
+              : sweepProgress.running
+                ? 'bg-accent-brand animate-pulse'
+                : wsStatus === 'live'
+                  ? 'bg-perp-long'
+                  : wsStatus === 'reconnecting' || wsStatus === 'connecting'
+                    ? 'bg-risk-med animate-pulse'
+                    : 'bg-text-muted'
+          }`}
+          aria-hidden="true"
+        />
+      </span>
+
+      {/* Leader / Passive Status Badge (sm+) */}
       <div
         className="hidden sm:flex items-center gap-1.5"
         title={progressSummary}
@@ -495,16 +521,16 @@ export const AppTopBar = memo(function AppTopBar({
   return (
     <header
       aria-label="Navigasi Utama HL-TRACK"
-      className="sticky top-0 z-30 bg-header border-b border-white/[0.08] shrink-0"
+      className="sticky top-0 z-30 bg-header border-b border-white/[0.08] pt-[env(safe-area-inset-top)] shrink-0"
     >
-      <div className="h-[56px] max-w-[1600px] mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
-        {/* Left: Mobile Watchlist Trigger + Brand Emblem + Plain Borderless Text Nav */}
-        <div className="flex items-center gap-3 sm:gap-6 min-w-0">
+      <div className="h-[52px] lg:h-[56px] max-w-[1600px] mx-auto px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
+        {/* Left: Tablet Drawer Trigger + Brand Emblem + Desktop Plain Nav */}
+        <div className="flex items-center gap-2.5 sm:gap-5 lg:gap-6 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileWatchlist}
-            aria-label="Buka Watchlist Drawer"
-            className="lg:hidden h-[32px] px-2 rounded-[7px] bg-surface-elevated hover:bg-surface-hover border border-border-default inline-flex items-center gap-1.5 text-text-primary transition-colors cursor-pointer shrink-0"
+            aria-label="Buka Watchlist"
+            className="hidden sm:inline-flex lg:hidden h-[36px] px-2.5 rounded-[7px] bg-surface-elevated hover:bg-surface-hover border border-border-default items-center gap-1.5 text-text-primary transition-colors cursor-pointer shrink-0"
           >
             <Menu className="w-4 h-4 text-text-secondary" />
             <span className="text-[11px] font-semibold num-mono text-text-secondary">
@@ -516,13 +542,13 @@ export const AppTopBar = memo(function AppTopBar({
           <button
             type="button"
             onClick={() => onSelectSection('overview')}
-            className="inline-flex items-center gap-2.5 shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer"
             aria-label="HL·TRACK ke Overview"
           >
-            <span className="w-[30px] h-[30px] rounded-[7px] bg-accent-brand flex items-center justify-center shrink-0">
+            <span className="w-[28px] h-[28px] sm:w-[30px] sm:h-[30px] rounded-[7px] bg-accent-brand flex items-center justify-center shrink-0">
               <svg
-                width="16"
-                height="16"
+                width="15"
+                height="15"
                 viewBox="0 0 16 16"
                 fill="none"
                 aria-hidden="true"
@@ -532,7 +558,7 @@ export const AppTopBar = memo(function AppTopBar({
                 <rect x="2.5" y="10.8" width="5.4" height="2.2" rx="1" fill="#FFFFFF" />
               </svg>
             </span>
-            <span className="text-[16px] font-bold tracking-[-0.02em] text-text-primary">
+            <span className="text-[15px] sm:text-[16px] font-bold tracking-[-0.02em] text-text-primary">
               HL·TRACK
             </span>
           </button>
@@ -651,57 +677,107 @@ export const AppTopBar = memo(function AppTopBar({
             placeholder="Cari label, tag, atau 0x..."
             aria-label="Pencarian cepat wallet mobile"
           />
-          <div className="rounded-[8px] bg-surface-panel border border-border-default overflow-hidden">
+          <div className="rounded-[8px] bg-surface-panel border border-border-default overflow-hidden max-h-[55dvh] overflow-y-auto overscroll-contain">
             {renderQuickResultList()}
           </div>
         </div>
       ) : null}
+    </header>
+  );
+});
 
-      {/* Mobile Compact Plain Navigation Strip (< lg, 0 overflow-x at 390px) */}
-      <div className="lg:hidden border-t border-white/[0.06] px-3 h-[38px] flex items-center justify-between gap-2 overflow-x-auto">
-        <nav aria-label="Navigasi Mobile" className="flex items-center gap-4 shrink-0">
-          {NAV_ITEMS.map((item) => {
-            const isActive = activeSection === item.id;
-            const isDisabled = item.id === 'wallet' && wallets.length === 0;
-            return (
-              <button
-                key={`mob-${item.id}`}
-                type="button"
-                disabled={isDisabled}
-                onClick={() => onSelectSection(item.id)}
-                className={`text-[12px] transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap inline-flex items-center gap-1 ${
-                  isActive
-                    ? 'text-text-primary font-semibold'
-                    : 'text-text-muted hover:text-text-body font-medium'
-                }`}
-              >
-                <span>{item.id === 'wallet' ? 'Detail' : item.label}</span>
+export interface MobileBottomNavProps {
+  activeSection: TopNavSection;
+  walletsCount: number;
+  highLiqRiskCount: number;
+  onSelectSection: (section: TopNavSection) => void;
+  onOpenWatchlist: () => void;
+}
+
+/**
+ * One-handed fixed bottom thumb navigation for mobile/tablet (< lg).
+ * Safe-area aware for notched phones & gesture bars.
+ */
+export const MobileBottomNav = memo(function MobileBottomNav({
+  activeSection,
+  walletsCount,
+  highLiqRiskCount,
+  onSelectSection,
+  onOpenWatchlist,
+}: MobileBottomNavProps) {
+  const items: ReadonlyArray<{
+    id: TopNavSection | 'watchlist';
+    label: string;
+    disabled?: boolean;
+  }> = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'wallet', label: 'Detail', disabled: walletsCount === 0 },
+    { id: 'activity', label: 'Aktivitas' },
+    { id: 'risk', label: 'Risiko' },
+    { id: 'watchlist', label: 'Watchlist' },
+  ];
+
+  return (
+    <nav
+      aria-label="Navigasi Bawah Mobile"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-header/95 backdrop-blur-md border-t border-white/[0.10] pb-[env(safe-area-inset-bottom)]"
+    >
+      <div className="grid grid-cols-5 h-[58px]">
+        {items.map((item) => {
+          const isWatchlist = item.id === 'watchlist';
+          const isActive = !isWatchlist && activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              disabled={item.disabled}
+              aria-label={isWatchlist ? 'Buka Watchlist Drawer' : item.label}
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => {
+                if (item.id === 'watchlist') {
+                  onOpenWatchlist();
+                } else {
+                  onSelectSection(item.id);
+                }
+              }}
+              className={`relative flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer disabled:opacity-35 active:bg-white/[0.04] ${
+                isActive ? 'text-accent-brand' : 'text-text-muted hover:text-text-body'
+              }`}
+            >
+              {isActive ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 inset-x-3 h-[2px] rounded-b-full bg-accent-brand"
+                />
+              ) : null}
+              <span className="relative inline-flex items-center justify-center">
+                {item.id === 'overview' ? (
+                  <LayoutGrid className="w-[18px] h-[18px]" aria-hidden="true" />
+                ) : item.id === 'wallet' ? (
+                  <Wallet className="w-[18px] h-[18px]" aria-hidden="true" />
+                ) : item.id === 'activity' ? (
+                  <Activity className="w-[18px] h-[18px]" aria-hidden="true" />
+                ) : item.id === 'risk' ? (
+                  <ShieldAlert className="w-[18px] h-[18px]" aria-hidden="true" />
+                ) : (
+                  <List className="w-[18px] h-[18px]" aria-hidden="true" />
+                )}
+
                 {item.id === 'risk' && highLiqRiskCount > 0 ? (
-                  <span className="text-[10px] text-perp-short num-mono font-semibold">
-                    ({highLiqRiskCount})
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-perp-short text-white text-[9.5px] font-bold num-mono leading-[16px] text-center">
+                    {highLiqRiskCount > 9 ? '9+' : highLiqRiskCount}
+                  </span>
+                ) : isWatchlist && walletsCount > 0 ? (
+                  <span className="absolute -top-1.5 -right-3 px-1 h-[14px] rounded-[4px] bg-surface-elevated border border-white/[0.12] text-text-secondary text-[9px] font-semibold num-mono leading-[12px]">
+                    {walletsCount}
                   </span>
                 ) : null}
-              </button>
-            );
-          })}
-        </nav>
-
-        {isLeader ? (
-          <SegmentedControl
-            options={INTERVAL_OPTIONS}
-            value={sweepIntervalMode}
-            onChange={onChangeSweepIntervalMode}
-            ariaLabel="Interval sapuan mobile"
-            size="xs"
-            accentActive
-          />
-        ) : (
-          <span className="inline-flex items-center gap-1 text-[10.5px] text-risk-med shrink-0">
-            <Lock className="w-3 h-3" />
-            <span>Pasif</span>
-          </span>
-        )}
+              </span>
+              <span className="leading-none truncate max-w-[68px]">{item.label}</span>
+            </button>
+          );
+        })}
       </div>
-    </header>
+    </nav>
   );
 });

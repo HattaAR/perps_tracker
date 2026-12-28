@@ -284,7 +284,7 @@ export const OverviewPage = memo(function OverviewPage({
           <div
             role="tablist"
             aria-label="Tab Data Overview"
-            className="flex items-center gap-1 rounded-[7px] bg-surface-input border border-border-default p-0.5 overflow-x-auto max-w-full"
+            className="w-full sm:w-auto flex items-center gap-1 rounded-[7px] bg-surface-input border border-border-default p-0.5 overflow-x-auto no-scrollbar max-w-full"
           >
             {(
               [
@@ -305,7 +305,7 @@ export const OverviewPage = memo(function OverviewPage({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onChangeBottomTab(tab.id)}
-                  className={`h-[28px] px-2.5 sm:px-3 rounded-[5px] text-[11.5px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 sm:flex-initial justify-center h-[36px] sm:h-[28px] px-2.5 sm:px-3 rounded-[5px] text-[11.5px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-surface-elevated text-text-primary font-semibold border border-border-default'
                       : 'text-text-muted hover:text-text-primary border border-transparent'

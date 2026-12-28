@@ -28,10 +28,10 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
 };
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
-  xs: 'h-[28px] px-2.5 rounded-[6px] text-[11px] gap-1.5',
-  sm: 'h-[32px] px-3 rounded-[7px] text-[12px] gap-1.5',
-  md: 'h-[38px] px-3.5 rounded-[7px] text-[12.5px] gap-2',
-  icon: 'h-[32px] w-[32px] rounded-[7px] p-0 justify-center',
+  xs: 'h-[34px] sm:h-[28px] px-3 sm:px-2.5 rounded-[6px] text-[11.5px] sm:text-[11px] gap-1.5',
+  sm: 'h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-[7px] text-[12.5px] sm:text-[12px] gap-1.5',
+  md: 'h-[42px] sm:h-[38px] px-4 sm:px-3.5 rounded-[7px] text-[13px] sm:text-[12.5px] gap-2',
+  icon: 'h-[36px] w-[36px] sm:h-[32px] sm:w-[32px] rounded-[7px] p-0 justify-center',
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -72,13 +72,17 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
     ref,
   ) {
     const heightClass =
-      size === 'md' ? 'h-[36px]' : size === 'xs' ? 'h-[28px]' : 'h-[32px]';
-    const rightPadding = value ? 'pr-7' : shortcutHint ? 'pr-12' : 'pr-3';
+      size === 'md'
+        ? 'h-[42px] sm:h-[36px]'
+        : size === 'xs'
+          ? 'h-[38px] sm:h-[28px]'
+          : 'h-[40px] sm:h-[32px]';
+    const rightPadding = value ? 'pr-9 sm:pr-7' : shortcutHint ? 'pr-12' : 'pr-3';
 
     return (
       <div className={`relative flex items-center ${containerClassName}`}>
         <Search
-          className="w-3.5 h-3.5 text-text-muted absolute left-2.5 pointer-events-none"
+          className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-text-muted absolute left-3 sm:left-2.5 pointer-events-none"
           aria-hidden="true"
         />
         <input
@@ -87,7 +91,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
           value={value}
           onChange={(e) => onValueChange(e.target.value)}
           placeholder={placeholder}
-          className={`w-full ${heightClass} rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border pl-8 ${rightPadding} text-[12px] text-text-primary placeholder:text-text-muted transition-colors ${className}`}
+          className={`w-full ${heightClass} rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border pl-9 sm:pl-8 ${rightPadding} text-[16px] sm:text-[12px] text-text-primary placeholder:text-text-muted transition-colors ${className}`}
           {...rest}
         />
         {value ? (
@@ -95,9 +99,9 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
             type="button"
             onClick={() => onValueChange('')}
             aria-label="Hapus pencarian"
-            className="absolute right-1.5 w-5 h-5 rounded-[5px] flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="absolute right-1.5 w-7 h-7 sm:w-5 sm:h-5 rounded-[5px] flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
-            <X className="w-3 h-3" />
+            <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
           </button>
         ) : shortcutHint ? (
           <kbd
@@ -141,11 +145,11 @@ export function SegmentedControl<T extends string>({
   className = '',
   title,
 }: SegmentedControlProps<T>) {
-  const trackHeight = size === 'xs' ? 'h-[26px]' : 'h-[30px]';
+  const trackHeight = size === 'xs' ? 'h-[34px] sm:h-[26px]' : 'h-[38px] sm:h-[30px]';
   const itemClass =
     size === 'xs'
-      ? 'px-2 text-[10.5px] rounded-[4px]'
-      : 'px-2.5 text-[11px] rounded-[5px]';
+      ? 'px-2.5 sm:px-2 text-[11.5px] sm:text-[10.5px] rounded-[4px]'
+      : 'px-3 sm:px-2.5 text-[12px] sm:text-[11px] rounded-[5px]';
 
   const isTabs = mode === 'tabs';
 

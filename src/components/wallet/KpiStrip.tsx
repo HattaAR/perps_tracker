@@ -112,7 +112,7 @@ function LiveUnrealizedPnlCell({
   const isNeg = totalUPnl < -1e-9;
 
   return (
-    <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0 sm:border-b xl:border-b-0 border-white/[0.08]">
+    <div className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0 sm:border-b xl:border-r xl:border-b-0 border-white/[0.08]">
       <div>
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13.5px] font-semibold text-text-primary truncate">
@@ -129,7 +129,7 @@ function LiveUnrealizedPnlCell({
         <HeroNumber value={totalUPnl} signed hideBalances={hideBalances} />
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-[11px] num-mono">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] num-mono">
         <span className="text-text-muted truncate">
           Main {formatCompactUsd(mainUPnl, { signed: true, hideBalances })} · HIP-3{' '}
           {formatCompactUsd(hip3UPnl, { signed: true, hideBalances })}
@@ -180,10 +180,10 @@ export function KpiStrip({
   return (
     <section
       aria-label="Ringkasan KPI Akun"
-      className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08]"
+      className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 divide-white/[0.08]"
     >
       {/* Cell 1: Total Ekuitas */}
-      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0 sm:border-b xl:border-b-0 border-white/[0.08]">
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0 sm:border-r sm:border-b xl:border-b-0 border-white/[0.08]">
         <div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13.5px] font-semibold text-text-primary truncate">
@@ -208,7 +208,7 @@ export function KpiStrip({
           <HeroNumber value={equity.accountValueUsd} hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] num-mono">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] num-mono">
           <span className="text-text-muted truncate">
             {equity.requiresBorrowLend
               ? `Spot ${formatCompactUsd(equity.spotTotalUsd, { hideBalances })} · B/L ${formatCompactUsd(equity.netBorrowLendUsd, { signed: true, hideBalances })}`
@@ -236,7 +236,7 @@ export function KpiStrip({
       />
 
       {/* Cell 3: Realized PnL (WIB) */}
-      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0 sm:border-r border-white/[0.08]">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[13.5px] font-semibold text-text-primary truncate">
@@ -259,7 +259,7 @@ export function KpiStrip({
           <HeroNumber value={realizedVal} signed hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
           <span className="inline-flex items-center gap-1 text-text-muted truncate">
             <Info className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="truncate">{FUNDING_EXCLUDED_DISCLOSURE}</span>
@@ -279,7 +279,7 @@ export function KpiStrip({
       </div>
 
       {/* Cell 4: Spot Holdings */}
-      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0">
         <div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13.5px] font-semibold text-text-primary truncate">
@@ -298,7 +298,7 @@ export function KpiStrip({
           <HeroNumber value={equity.spotTotalUsd} hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] num-mono">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] num-mono">
           <span className="text-text-muted truncate">
             Non-Stable {formatCompactUsd(equity.spotNonStableUsd, { hideBalances })}
           </span>

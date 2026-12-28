@@ -120,8 +120,11 @@
     color: var(--text-primary);
     font-family: var(--font-sans);
     caret-color: var(--accent-brand);
+    max-width: 100%;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
     text-underline-offset: 3px;
   }
 
@@ -164,6 +167,16 @@
 
 .hero-decimal {
   opacity: 0.45;
+}
+
+/* Hide scrollbars on horizontal swipe tab/filter strips while keeping touch scrolling smooth */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Unified Bento Frame — crisp 1px hairline border, matte obsidian fill, zero elevation shadow */

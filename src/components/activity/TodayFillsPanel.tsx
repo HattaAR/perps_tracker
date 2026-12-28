@@ -143,7 +143,7 @@ export function TodayFillsPanel({
             type="button"
             onClick={() => setMinNotionalUsd((prev) => (prev === 1000 ? 0 : 1000))}
             title="Beralih antara minimum $1,000 dan $0 (semua)"
-            className="h-[26px] px-2.5 rounded-[6px] bg-surface-elevated hover:bg-surface-hover border border-border-default text-[10.5px] font-semibold text-text-primary transition-colors cursor-pointer num-mono"
+            className="h-[34px] sm:h-[26px] px-3 sm:px-2.5 rounded-[6px] bg-surface-elevated hover:bg-surface-hover border border-border-default text-[11.5px] sm:text-[10.5px] font-semibold text-text-primary transition-colors cursor-pointer num-mono"
           >
             {minNotionalUsd > 0 ? `Min $${minNotionalUsd.toLocaleString('en-US')}` : 'Min $0'}
           </button>
@@ -186,142 +186,234 @@ export function TodayFillsPanel({
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
-          <table className="w-full min-w-[540px] border-collapse">
-            <thead>
-              <tr className="h-[34px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
-                <th className="pl-4 sm:pl-5 pr-2 text-left">Jam WIB</th>
-                <th className="px-2 text-left">Koin</th>
-                <th className="px-2 text-left">Aksi / Grup OID</th>
-                <th className="px-2 text-right">Harga</th>
-                <th className="px-2 text-right">Nilai USD</th>
-                <th className="pl-2 pr-4 sm:pr-5 text-right">PnL / Fee</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.05]">
-              {groupedFills.slice(0, 120).map((group) => {
-                const badge = getActionBadgeSpec(group);
-                const isExpanded = Boolean(expandedKeys[group.groupKey]);
-                const hasMultiple = group.fillCount > 1;
-                const firstFeeToken = group.rawFills[0]?.raw.feeToken;
-                const isNonUsdcFee =
-                  Boolean(firstFeeToken) && firstFeeToken!.toUpperCase() !== 'USDC';
-                const feeIsRebate = group.totalFeeUsd < -1e-9;
+        <>
+          <div className="hidden md:block overflow-x-auto max-h-[480px] overflow-y-auto">
+            <table className="w-full min-w-[540px] border-collapse">
+              <thead>
+                <tr className="h-[34px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+                  <th className="pl-4 sm:pl-5 pr-2 text-left">Jam WIB</th>
+                  <th className="px-2 text-left">Koin</th>
+                  <th className="px-2 text-left">Aksi / Grup OID</th>
+                  <th className="px-2 text-right">Harga</th>
+                  <th className="px-2 text-right">Nilai USD</th>
+                  <th className="pl-2 pr-4 sm:pr-5 text-right">PnL / Fee</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05]">
+                {groupedFills.slice(0, 120).map((group) => {
+                  const badge = getActionBadgeSpec(group);
+                  const isExpanded = Boolean(expandedKeys[group.groupKey]);
+                  const hasMultiple = group.fillCount > 1;
+                  const firstFeeToken = group.rawFills[0]?.raw.feeToken;
+                  const isNonUsdcFee =
+                    Boolean(firstFeeToken) && firstFeeToken!.toUpperCase() !== 'USDC';
+                  const feeIsRebate = group.totalFeeUsd < -1e-9;
 
-                return (
-                  <Fragment key={group.groupKey}>
-                    <tr className="h-[52px] hover:bg-white/[0.025] transition-colors">
-                      <td className="pl-4 sm:pl-5 pr-2 align-middle text-[11px] text-text-muted num-mono whitespace-nowrap">
-                        {formatWibTime(group.latestTime).replace(' WIB', '')}
-                      </td>
+                  return (
+                    <Fragment key={group.groupKey}>
+                      <tr className="h-[52px] hover:bg-white/[0.025] transition-colors">
+                        <td className="pl-4 sm:pl-5 pr-2 align-middle text-[11px] text-text-muted num-mono whitespace-nowrap">
+                          {formatWibTime(group.latestTime).replace(' WIB', '')}
+                        </td>
 
-                      <td className="px-2 align-middle">
-                        <span className="text-[12.5px] font-semibold text-text-primary">
-                          {group.resolved.displayName}
-                        </span>
-                      </td>
-
-                      <td className="px-2 align-middle">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold tracking-[0.03em] ${badge.className}`}
-                          >
-                            {badge.label}
+                        <td className="px-2 align-middle">
+                          <span className="text-[12.5px] font-semibold text-text-primary">
+                            {group.resolved.displayName}
                           </span>
-                          {group.resolved.isHip3 ? (
-                            <span className="text-[10px] text-hip3">· {group.resolved.dex}</span>
-                          ) : null}
-                          {hasMultiple ? (
-                            <button
-                              type="button"
-                              onClick={() => toggleExpand(group.groupKey)}
-                              className="inline-flex items-center gap-0.5 text-[10.5px] text-text-muted hover:text-text-primary transition-colors cursor-pointer num-mono"
+                        </td>
+
+                        <td className="px-2 align-middle">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold tracking-[0.03em] ${badge.className}`}
                             >
-                              {isExpanded ? (
-                                <ChevronDown className="w-3 h-3" />
-                              ) : (
-                                <ChevronRight className="w-3 h-3" />
-                              )}
-                              <span>{group.fillCount} fills</span>
-                            </button>
-                          ) : null}
-                        </div>
-                      </td>
-
-                      <td className="px-2 text-right align-middle num-mono text-[11.5px] text-text-secondary">
-                        {formatPrice(group.avgPx)}
-                      </td>
-
-                      <td className="px-2 text-right align-middle num-mono text-[12px] font-semibold text-text-primary">
-                        {formatUsd(group.totalNotionalUsd, { hideBalances, decimals: 0 })}
-                      </td>
-
-                      <td className="pl-2 pr-4 sm:pr-5 text-right align-middle num-mono">
-                        <div
-                          className={`text-[11.5px] font-semibold ${
-                            group.totalClosedPnlUsd > 1e-6
-                              ? 'text-perp-long'
-                              : group.totalClosedPnlUsd < -1e-6
-                                ? 'text-perp-short'
-                                : 'text-text-muted font-normal'
-                          }`}
-                        >
-                          {Math.abs(group.totalClosedPnlUsd) > 1e-6
-                            ? formatUsd(group.totalClosedPnlUsd, { signed: true, hideBalances })
-                            : '$0.00'}
-                        </div>
-                        <div className="text-[10px] text-text-muted">
-                          {feeIsRebate ? (
-                            <span className="text-perp-long">
-                              Rebate +{formatUsd(Math.abs(group.totalFeeUsd), { hideBalances })}
+                              {badge.label}
                             </span>
-                          ) : (
-                            <>Fee -{formatUsd(Math.abs(group.totalFeeUsd), { hideBalances })}</>
-                          )}
-                          {isNonUsdcFee ? ` (${firstFeeToken})` : ''}
-                        </div>
-                      </td>
-                    </tr>
+                            {group.resolved.isHip3 ? (
+                              <span className="text-[10px] text-hip3">· {group.resolved.dex}</span>
+                            ) : null}
+                            {hasMultiple ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleExpand(group.groupKey)}
+                                className="inline-flex items-center gap-0.5 text-[10.5px] text-text-muted hover:text-text-primary transition-colors cursor-pointer num-mono"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3 h-3" />
+                                ) : (
+                                  <ChevronRight className="w-3 h-3" />
+                                )}
+                                <span>{group.fillCount} fills</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
 
-                    {isExpanded && hasMultiple
-                      ? group.rawFills.map((sub) => (
-                          <tr
-                            key={`${sub.raw.coin}:${sub.raw.tid}`}
-                            className="h-[36px] bg-surface-expand text-[10.5px] text-text-muted"
+                        <td className="px-2 text-right align-middle num-mono text-[11.5px] text-text-secondary">
+                          {formatPrice(group.avgPx)}
+                        </td>
+
+                        <td className="px-2 text-right align-middle num-mono text-[12px] font-semibold text-text-primary">
+                          {formatUsd(group.totalNotionalUsd, { hideBalances, decimals: 0 })}
+                        </td>
+
+                        <td className="pl-2 pr-4 sm:pr-5 text-right align-middle num-mono">
+                          <div
+                            className={`text-[11.5px] font-semibold ${
+                              group.totalClosedPnlUsd > 1e-6
+                                ? 'text-perp-long'
+                                : group.totalClosedPnlUsd < -1e-6
+                                  ? 'text-perp-short'
+                                  : 'text-text-muted font-normal'
+                            }`}
                           >
-                            <td className="pl-6 pr-2 align-middle num-mono">
-                              {formatWibTime(sub.raw.time).replace(' WIB', '')}
-                            </td>
-                            <td className="px-2 align-middle text-text-secondary num-mono">
-                              tid {sub.raw.tid}
-                            </td>
-                            <td className="px-2 align-middle">
-                              {sub.raw.dir} · {formatSize(sub.sz)}
-                            </td>
-                            <td className="px-2 text-right align-middle num-mono">
-                              {formatPrice(sub.px)}
-                            </td>
-                            <td className="px-2 text-right align-middle num-mono">
-                              {formatUsd(sub.notionalUsd, { hideBalances })}
-                            </td>
-                            <td className="pl-2 pr-4 sm:pr-5 text-right align-middle num-mono">
-                              Fee {sub.feeUsd < 0 ? '+' : '-'}
-                              {formatUsd(Math.abs(sub.feeUsd), { hideBalances })}
-                            </td>
-                          </tr>
-                        ))
-                      : null}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+                            {Math.abs(group.totalClosedPnlUsd) > 1e-6
+                              ? formatUsd(group.totalClosedPnlUsd, { signed: true, hideBalances })
+                              : '$0.00'}
+                          </div>
+                          <div className="text-[10px] text-text-muted">
+                            {feeIsRebate ? (
+                              <span className="text-perp-long">
+                                Rebate +{formatUsd(Math.abs(group.totalFeeUsd), { hideBalances })}
+                              </span>
+                            ) : (
+                              <>Fee -{formatUsd(Math.abs(group.totalFeeUsd), { hideBalances })}</>
+                            )}
+                            {isNonUsdcFee ? ` (${firstFeeToken})` : ''}
+                          </div>
+                        </td>
+                      </tr>
+
+                      {isExpanded && hasMultiple
+                        ? group.rawFills.map((sub) => (
+                            <tr
+                              key={`${sub.raw.coin}:${sub.raw.tid}`}
+                              className="h-[36px] bg-surface-expand text-[10.5px] text-text-muted"
+                            >
+                              <td className="pl-6 pr-2 align-middle num-mono">
+                                {formatWibTime(sub.raw.time).replace(' WIB', '')}
+                              </td>
+                              <td className="px-2 align-middle text-text-secondary num-mono">
+                                tid {sub.raw.tid}
+                              </td>
+                              <td className="px-2 align-middle">
+                                {sub.raw.dir} · {formatSize(sub.sz)}
+                              </td>
+                              <td className="px-2 text-right align-middle num-mono">
+                                {formatPrice(sub.px)}
+                              </td>
+                              <td className="px-2 text-right align-middle num-mono">
+                                {formatUsd(sub.notionalUsd, { hideBalances })}
+                              </td>
+                              <td className="pl-2 pr-4 sm:pr-5 text-right align-middle num-mono">
+                                Fee {sub.feeUsd < 0 ? '+' : '-'}
+                                {formatUsd(Math.abs(sub.feeUsd), { hideBalances })}
+                              </td>
+                            </tr>
+                          ))
+                        : null}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Stacked Fill Cards (< md) */}
+          <div className="md:hidden divide-y divide-white/[0.06] max-h-[520px] overflow-y-auto">
+            {groupedFills.slice(0, 120).map((group) => {
+              const badge = getActionBadgeSpec(group);
+              const isExpanded = Boolean(expandedKeys[group.groupKey]);
+              const hasMultiple = group.fillCount > 1;
+              const feeIsRebate = group.totalFeeUsd < -1e-9;
+
+              return (
+                <div key={`mob:${group.groupKey}`} className="px-4 py-3 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold tracking-[0.03em] ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className="text-[13px] font-semibold text-text-primary">
+                        {group.resolved.displayName}
+                      </span>
+                      {group.resolved.isHip3 ? (
+                        <span className="text-[10px] text-hip3">{group.resolved.dex}</span>
+                      ) : null}
+                    </div>
+                    <span className="text-[13px] font-semibold text-text-primary num-mono shrink-0">
+                      {formatUsd(group.totalNotionalUsd, { hideBalances, decimals: 0 })}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] num-mono">
+                    <span className="text-text-muted">
+                      {formatWibTime(group.latestTime).replace(' WIB', '')} · @{' '}
+                      {formatPrice(group.avgPx)}
+                    </span>
+                    <span
+                      className={
+                        group.totalClosedPnlUsd > 1e-6
+                          ? 'text-perp-long font-semibold'
+                          : group.totalClosedPnlUsd < -1e-6
+                            ? 'text-perp-short font-semibold'
+                            : 'text-text-muted'
+                      }
+                    >
+                      {Math.abs(group.totalClosedPnlUsd) > 1e-6
+                        ? formatUsd(group.totalClosedPnlUsd, { signed: true, hideBalances })
+                        : feeIsRebate
+                          ? `+${formatUsd(Math.abs(group.totalFeeUsd), { hideBalances })}`
+                          : `-${formatUsd(Math.abs(group.totalFeeUsd), { hideBalances })}`}
+                    </span>
+                  </div>
+
+                  {hasMultiple ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleExpand(group.groupKey)}
+                      className="inline-flex items-center gap-1 py-1 text-[11px] font-medium text-text-secondary hover:text-text-primary cursor-pointer num-mono"
+                    >
+                      {isExpanded ? (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      )}
+                      <span>{group.fillCount} partial fills</span>
+                    </button>
+                  ) : null}
+
+                  {isExpanded && hasMultiple ? (
+                    <div className="mt-1 rounded-[6px] bg-surface-expand border border-white/[0.06] divide-y divide-white/[0.05]">
+                      {group.rawFills.map((sub) => (
+                        <div
+                          key={`mobsub:${sub.raw.coin}:${sub.raw.tid}`}
+                          className="px-2.5 py-2 flex items-center justify-between gap-2 text-[10.5px] text-text-muted num-mono"
+                        >
+                          <div className="min-w-0 truncate">
+                            {formatWibTime(sub.raw.time).replace(' WIB', '')} · {formatSize(sub.sz)}{' '}
+                            @ {formatPrice(sub.px)}
+                          </div>
+                          <span className="shrink-0 text-text-body">
+                            {formatUsd(sub.notionalUsd, { hideBalances })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
           {groupedFills.length > 120 ? (
             <div className="py-2.5 text-center text-[11px] text-text-muted border-t border-white/[0.05]">
               Menampilkan 120 dari {groupedFills.length} grup transaksi hari ini.
             </div>
           ) : null}
-        </div>
+        </>
       )}
     </section>
   );

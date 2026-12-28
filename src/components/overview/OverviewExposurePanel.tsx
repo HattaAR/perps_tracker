@@ -196,7 +196,7 @@ export function OverviewExposurePanel({
           </div>
         </div>
 
-        <div className="flex flex-col items-end gap-1.5">
+        <div className="flex flex-col items-start sm:items-end gap-1.5 w-full sm:w-auto min-w-0">
           <SegmentedControl
             options={LENS_OPTIONS}
             value={lens}
@@ -205,7 +205,7 @@ export function OverviewExposurePanel({
             size="xs"
             accentActive
           />
-          <span className="text-[10.5px] text-text-muted num-mono">
+          <span className="text-[10.5px] text-text-muted num-mono text-left sm:text-right break-words max-w-full">
             Positions {posSyncedCount}/{kpis.totalWallets} · Fills {fillsNonMmSyncedCount}/
             {kpis.nonMmWalletCount}
             {kpis.mmWalletCount > 0 ? ` (${kpis.mmWalletCount} MM on-demand)` : ''} · Ledger{' '}
@@ -215,7 +215,7 @@ export function OverviewExposurePanel({
       </div>
 
       {/* Spacious Chart Plot Area */}
-      <div className="h-[205px] w-full rounded-[6px] bg-surface-plot/70 border border-white/[0.04] px-2 pt-3 pb-1">
+      <div className="h-[192px] sm:h-[205px] w-full rounded-[6px] bg-surface-plot/70 border border-white/[0.04] px-1.5 sm:px-2 pt-3 pb-1 overflow-hidden">
         {lens === 'spot' ? (
           spotData.length === 0 ? (
             <div className="h-full flex items-center justify-center text-[12px] text-text-muted">
@@ -243,11 +243,11 @@ export function OverviewExposurePanel({
                 <YAxis
                   axisLine={false}
                   tickLine={false}
-                  width={58}
+                  width={50}
                   tickFormatter={(v: number) =>
                     hideBalances ? '•••' : formatCompactUsd(v)
                   }
-                  tick={{ fill: '#767D8B', fontSize: 10.5, fontFamily: 'IBM Plex Mono' }}
+                  tick={{ fill: '#767D8B', fontSize: 10, fontFamily: 'IBM Plex Mono' }}
                 />
                 <Tooltip
                   cursor={{ fill: 'rgba(255, 255, 255, 0.03)' }}

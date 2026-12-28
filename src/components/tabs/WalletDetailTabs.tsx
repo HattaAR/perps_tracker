@@ -96,12 +96,22 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
       : null;
   const activityCount = todayFills.length + todayTransfers.length;
 
-  const tabs: ReadonlyArray<{ id: WalletPanelTabId; label: string; count: number | null }> = [
-    { id: 'perp', label: 'Perp Positions', count: positions.length },
-    { id: 'spot', label: 'Spot Balances', count: spotCount },
-    { id: 'orders', label: 'Open Orders', count: ordersCount },
-    { id: 'activity', label: 'Transaksi & Transfer Hari Ini', count: activityCount },
-    { id: 'subaccounts', label: 'Sub-Accounts', count: subVaultCount },
+  const tabs: ReadonlyArray<{
+    id: WalletPanelTabId;
+    label: string;
+    mobileLabel: string;
+    count: number | null;
+  }> = [
+    { id: 'perp', label: 'Perp Positions', mobileLabel: 'Perp', count: positions.length },
+    { id: 'spot', label: 'Spot Balances', mobileLabel: 'Spot', count: spotCount },
+    { id: 'orders', label: 'Open Orders', mobileLabel: 'Orders', count: ordersCount },
+    {
+      id: 'activity',
+      label: 'Transaksi & Transfer Hari Ini',
+      mobileLabel: 'Aktivitas',
+      count: activityCount,
+    },
+    { id: 'subaccounts', label: 'Sub-Accounts', mobileLabel: 'Sub-Akun', count: subVaultCount },
   ];
 
   return (
@@ -110,12 +120,12 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
       className="flex flex-col min-w-0"
     >
       {/* Inline Header with Tabs + Contextual Right Filter */}
-      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0 max-w-full overflow-x-auto">
+      <div className="px-3 sm:px-5 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-3 w-full sm:w-auto min-w-0 max-w-full overflow-x-auto no-scrollbar">
           <span className="hidden sm:flex w-8 h-8 rounded-[7px] bg-surface-elevated border border-border-default items-center justify-center shrink-0">
             <Layers className="w-4 h-4 text-accent-brand" aria-hidden="true" />
           </span>
-          <div role="tablist" className="flex items-center gap-1 rounded-[7px] bg-surface-input border border-border-default p-0.5">
+          <div role="tablist" className="flex items-center gap-1 rounded-[7px] bg-surface-input border border-border-default p-0.5 shrink-0">
             {tabs.map((tab) => {
               const isActive = tab.id === activeTab;
               return (
@@ -125,13 +135,14 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
                   type="button"
                   aria-selected={isActive}
                   onClick={() => onChangeTab(tab.id)}
-                  className={`h-[28px] px-2.5 rounded-[5px] inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-[5px] inline-flex items-center gap-1.5 text-[12px] sm:text-[11.5px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-surface-elevated text-text-primary font-semibold border border-border-default'
                       : 'text-text-muted hover:text-text-primary border border-transparent'
                   }`}
                 >
-                  <span>{tab.label}</span>
+                  <span className="sm:hidden">{tab.mobileLabel}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
                   {tab.count !== null ? (
                     <span
                       className={`num-mono text-[10.5px] ${

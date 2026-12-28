@@ -137,14 +137,17 @@ export const BackupJsonModal = memo(function BackupJsonModal({
       aria-modal="true"
       aria-label="Export / Import Watchlist JSON"
       data-testid="backup-json-modal"
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[640px] rounded-[10px] bg-surface-panel border border-white/[0.12] overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full sm:max-w-[640px] rounded-t-[14px] sm:rounded-[10px] bg-surface-panel border-t sm:border border-white/[0.12] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 bg-rail border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+        <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-rail shrink-0" aria-hidden="true">
+          <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
+        </div>
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-rail border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
           <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
             <h2 className="text-[15px] font-semibold text-text-primary">
               Export / Import Watchlist JSON
@@ -162,7 +165,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
           </Button>
         </div>
 
-        <div className="px-5 py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="space-y-0.5 min-w-0">
             <div className="text-[12.5px] font-semibold text-text-primary">
               Cadangkan Watchlist Lokal (<span className="num-mono">{walletCount}</span> Wallet)
@@ -188,7 +191,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
           </div>
         </div>
 
-        <div className="px-5 py-4 space-y-3.5 overflow-y-auto">
+        <div className="px-4 sm:px-5 py-4 space-y-3.5 overflow-y-auto overscroll-contain">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
               <span className="text-text-secondary">Mode Impor:</span>
@@ -230,7 +233,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
             }}
             aria-label="Tempel isi file JSON backup"
             placeholder='Tempel isi file JSON backup di sini: {"schemaVersion": 1, "exportedAt": "...", "wallets": [...]}'
-            className="w-full rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border p-3 text-[11.5px] leading-[1.55] text-text-body placeholder:text-text-dim num-mono resize-y transition-colors"
+            className="w-full rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border p-3 text-[16px] sm:text-[11.5px] leading-[1.55] text-text-body placeholder:text-text-dim num-mono resize-y transition-colors"
           />
 
           {validationErrors.length > 0 ? (
@@ -265,7 +268,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
           ) : null}
         </div>
 
-        <div className="px-5 py-3.5 bg-rail border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-3.5 bg-rail border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
           <span className="text-[11px] text-text-muted">
             {importMode === 'merge'
               ? 'Alamat duplikat dilewati agar catatan & Pin lama tetap utuh.'

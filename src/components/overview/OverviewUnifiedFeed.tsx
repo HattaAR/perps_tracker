@@ -226,7 +226,7 @@ export function OverviewUnifiedFeed({
     <div aria-label="Feed Aktivitas Terpadu Hari Ini (WIB)">
       {/* Inline Filter Toolbar */}
       <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.06]">
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto">
           <SegmentedControl
             options={TYPE_OPTIONS}
             value={typeFilter}
@@ -234,6 +234,7 @@ export function OverviewUnifiedFeed({
             ariaLabel="Filter tipe aktivitas"
             mode="tabs"
             size="xs"
+            className="w-full sm:w-auto grid grid-cols-4 sm:inline-flex"
           />
 
           <SearchInput
@@ -242,7 +243,7 @@ export function OverviewUnifiedFeed({
             placeholder="Filter koin, wallet..."
             aria-label="Filter aktivitas harian"
             size="xs"
-            containerClassName="flex-1 min-w-[150px] sm:w-[190px] sm:flex-initial"
+            containerClassName="w-full sm:w-[190px]"
           />
 
           <span className="hidden xl:inline text-[11px] text-text-muted num-mono">
@@ -250,7 +251,7 @@ export function OverviewUnifiedFeed({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
           <SegmentedControl
             options={MIN_PRESET_OPTIONS}
             value={activePresetKey === 'custom' ? ('custom' as '10000') : activePresetKey}
@@ -260,7 +261,7 @@ export function OverviewUnifiedFeed({
             accentActive
           />
 
-          <label className="inline-flex items-center gap-1 h-[26px] px-2 rounded-[6px] bg-surface-input border border-border-default focus-within:border-accent-brand-border text-[10.5px] text-text-muted transition-colors">
+          <label className="inline-flex items-center gap-1 h-[34px] sm:h-[26px] px-2.5 sm:px-2 rounded-[6px] bg-surface-input border border-border-default focus-within:border-accent-brand-border text-[11.5px] sm:text-[10.5px] text-text-muted transition-colors">
             <span>Min $</span>
             <input
               type="text"
@@ -268,7 +269,7 @@ export function OverviewUnifiedFeed({
               aria-label="Nominal minimum USD"
               value={customMinInput}
               onChange={(e) => handleCustomMinChange(e.target.value)}
-              className="w-[52px] bg-transparent text-text-primary num-mono focus:outline-none"
+              className="w-[68px] sm:w-[52px] bg-transparent text-[16px] sm:text-[10.5px] text-text-primary num-mono focus:outline-none"
             />
           </label>
 
@@ -277,7 +278,7 @@ export function OverviewUnifiedFeed({
             role="switch"
             aria-checked={excludeMarketMakers}
             onClick={onToggleExcludeMarketMakers}
-            className={`h-[26px] px-2 rounded-[6px] border inline-flex items-center gap-1.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
+            className={`h-[34px] sm:h-[26px] px-2.5 sm:px-2 rounded-[6px] border inline-flex items-center gap-1.5 text-[11.5px] sm:text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
               excludeMarketMakers
                 ? 'bg-surface-elevated border-accent-brand-border text-text-primary'
                 : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
@@ -464,7 +465,7 @@ export function OverviewUnifiedFeed({
                   key={`mob:${item.id}`}
                   type="button"
                   onClick={() => onSelectActivity(item)}
-                  className="w-full text-left px-4 py-3 space-y-1.5 hover:bg-white/[0.025] transition-colors cursor-pointer"
+                  className="w-full text-left px-4 py-3.5 space-y-1.5 hover:bg-white/[0.025] active:bg-white/[0.045] transition-colors cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex flex-wrap items-center gap-1.5">

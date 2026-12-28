@@ -122,13 +122,13 @@ export function TodayTransfersPanel({
                 </div>
 
                 {item.canMonitorCounterparty && item.counterparty ? (
-                  <div className="pt-0.5 flex flex-wrap items-center gap-3 text-[11px]">
+                  <div className="pt-1 flex flex-wrap items-center gap-3 text-[11.5px] sm:text-[11px]">
                     <button
                       type="button"
                       onClick={() => onMonitorAddress(item.counterparty!)}
-                      className="inline-flex items-center gap-1 font-semibold text-accent-brand hover:underline transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 py-1 sm:py-0 font-semibold text-accent-brand hover:underline transition-colors cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" aria-hidden="true" />
+                      <Plus className="w-3.5 h-3.5 sm:w-3 sm:h-3" aria-hidden="true" />
                       <span>Pantau Alamat Ini</span>
                     </button>
                     {item.counterpartyArkhamUrl ? (
@@ -138,36 +138,36 @@ export function TodayTransfersPanel({
                           href={item.counterpartyArkhamUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-text-secondary hover:text-text-primary transition-colors"
+                          className="inline-flex items-center gap-1 py-1 sm:py-0 text-text-secondary hover:text-text-primary transition-colors"
                         >
                           <span>Cek di Arkham</span>
-                          <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                          <ExternalLink className="w-3 h-3 sm:w-2.5 sm:h-2.5 opacity-70" />
                         </a>
                       </>
                     ) : null}
                   </div>
                 ) : item.deltaType === 'withdraw' && item.selfArkhamUrl ? (
-                  <div className="pt-0.5 text-[11px]">
+                  <div className="pt-1 text-[11.5px] sm:text-[11px]">
                     <a
                       href={item.selfArkhamUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-text-secondary hover:text-text-primary transition-colors"
+                      className="inline-flex items-center gap-1 py-1 sm:py-0 text-text-secondary hover:text-text-primary transition-colors"
                     >
                       <span>Telusuri wallet ini di Arkham</span>
-                      <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                      <ExternalLink className="w-3 h-3 sm:w-2.5 sm:h-2.5 opacity-70" />
                     </a>
                   </div>
                 ) : item.vaultExplorerUrl ? (
-                  <div className="pt-0.5 flex items-center gap-3 text-[11px]">
+                  <div className="pt-1 flex items-center gap-3 text-[11.5px] sm:text-[11px]">
                     <a
                       href={item.vaultExplorerUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-text-secondary hover:text-text-primary transition-colors"
+                      className="inline-flex items-center gap-1 py-1 sm:py-0 text-text-secondary hover:text-text-primary transition-colors"
                     >
                       <span>Vault di Explorer</span>
-                      <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                      <ExternalLink className="w-3 h-3 sm:w-2.5 sm:h-2.5 opacity-70" />
                     </a>
                   </div>
                 ) : null}

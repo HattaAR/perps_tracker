@@ -313,7 +313,7 @@ function CoinConsensusDrawerContent({
             : 'Detail Konsensus Koin'
       }
       data-testid="coin-consensus-drawer"
-      className="fixed inset-0 z-50 flex justify-end"
+      className="fixed inset-0 z-50 flex items-end sm:items-stretch justify-end"
     >
       <div
         onClick={onClose}
@@ -321,9 +321,14 @@ function CoinConsensusDrawerContent({
         className="fixed inset-0 bg-black/75"
       />
 
-      <aside className="relative z-10 w-full sm:max-w-[500px] h-full bg-surface-panel border-l border-white/[0.12] flex flex-col">
+      <aside className="relative z-10 w-full h-[88dvh] rounded-t-[14px] border-t sm:h-dvh sm:max-w-[500px] sm:rounded-none sm:border-t-0 sm:border-l bg-surface-panel border-white/[0.12] flex flex-col overflow-hidden">
+        {/* Bottom-sheet grab handle on < sm */}
+        <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-rail shrink-0" aria-hidden="true">
+          <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
+        </div>
+
         {/* Sticky Drawer Header */}
-        <div className="px-4 sm:px-6 py-4 bg-rail border-b border-white/[0.08] space-y-2.5 shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-rail border-b border-white/[0.08] space-y-2.5 shrink-0">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -436,7 +441,7 @@ function CoinConsensusDrawerContent({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 sm:py-5 space-y-6">
           {perpData ? (
             <>
               <PerpDrawerSection
@@ -494,7 +499,7 @@ function CoinConsensusDrawerContent({
           ) : null}
         </div>
 
-        <div className="px-4 sm:px-6 py-3 bg-rail border-t border-white/[0.06] text-[11px] text-text-muted flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:py-3 bg-rail border-t border-white/[0.06] text-[11px] text-text-muted flex flex-wrap items-center justify-between gap-2 shrink-0">
           <span>Data 100% dari cache Dexie + live allMids (0 kuota API)</span>
           <span>Klik baris untuk detail wallet</span>
         </div>

@@ -35,7 +35,7 @@ export function PassiveModeBanner({ onTakeOver }: PassiveModeBannerProps) {
       <button
         type="button"
         onClick={onTakeOver}
-        className="h-[30px] px-3 rounded-[6px] bg-[#241D11] hover:bg-[#302616] border border-[#E5A93B]/35 text-[11.5px] font-semibold text-[#FDE68A] transition-colors cursor-pointer shrink-0"
+        className="h-[36px] sm:h-[30px] px-3.5 sm:px-3 rounded-[6px] bg-[#241D11] hover:bg-[#302616] border border-[#E5A93B]/35 text-[12px] sm:text-[11.5px] font-semibold text-[#FDE68A] transition-colors cursor-pointer shrink-0"
       >
         Ambil Alih
       </button>
@@ -219,7 +219,7 @@ export function FriendlyErrorBanner({ message, onRetry }: FriendlyErrorBannerPro
       <button
         type="button"
         onClick={onRetry}
-        className="h-[30px] px-3 rounded-[6px] bg-surface-elevated hover:bg-surface-hover border border-border-default inline-flex items-center gap-2 text-[12px] font-medium text-text-primary transition-colors cursor-pointer shrink-0"
+        className="h-[36px] sm:h-[30px] px-3.5 sm:px-3 rounded-[6px] bg-surface-elevated hover:bg-surface-hover border border-border-default inline-flex items-center gap-2 text-[12px] font-medium text-text-primary transition-colors cursor-pointer shrink-0"
       >
         <RefreshCw className="w-3.5 h-3.5 text-accent-brand" aria-hidden="true" />
         <span>Coba Lagi</span>
