@@ -15,7 +15,7 @@ export function HeroNumber({
 }: HeroNumberProps) {
   const { prefix, whole, decimals } = splitHeroUsd(value, { signed, hideBalances });
   return (
-    <span className={`tabular-nums-strict tracking-[-0.02em] ${className}`}>
+    <span className={`num-mono tracking-[-0.03em] ${className}`}>
       {prefix}
       {whole}
       {decimals ? <span className="hero-decimal">{decimals}</span> : null}

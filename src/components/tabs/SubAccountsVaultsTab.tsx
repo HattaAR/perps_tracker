@@ -1,10 +1,11 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Plus } from 'lucide-react';
 import { getHyperliquidExplorerUrl } from '../../constants/explorers';
 import { calculateSpotBalances, type SpotMetaLookup } from '../../domain';
 import type { SubAccount, VaultEquity } from '../../schemas/hyperliquidApi';
 import type { LazyTabState } from '../../hooks/useSingleWalletData';
 import { formatCompactUsd, formatUsd, shortenAddress } from '../../utils/format';
 import { formatWibDateTime } from '../../utils/timeWib';
+import { Button, SkeletonBlock } from '../ui/Primitives';
 import { HeroNumber } from '../wallet/HeroNumber';
 
 interface SubAccountsVaultsTabProps {
@@ -26,17 +27,9 @@ export function SubAccountsVaultsTab({
 }: SubAccountsVaultsTabProps) {
   if (tabState.status === 'loading' || tabState.status === 'idle') {
     return (
-      <div className="px-6 py-6 space-y-3">
+      <div className="p-5 space-y-2.5" aria-busy="true">
         {[1, 2, 3].map((row) => (
-          <div
-            key={row}
-            className="h-[48px] flex items-center justify-between gap-4 border-b border-white/[0.04] last:border-b-0"
-          >
-            <div className="h-4 w-44 rounded skeleton-shimmer" />
-            <div className="h-3.5 w-24 rounded skeleton-shimmer" />
-            <div className="h-3.5 w-24 rounded skeleton-shimmer" />
-            <div className="h-3.5 w-28 rounded skeleton-shimmer" />
-          </div>
+          <SkeletonBlock key={row} className="h-[46px] w-full rounded-[6px]" />
         ))}
       </div>
     );
@@ -44,17 +37,13 @@ export function SubAccountsVaultsTab({
 
   if (tabState.status === 'error') {
     return (
-      <div className="px-6 py-10 text-center space-y-3">
-        <p className="text-[13px] text-[#FCA5A5]">
+      <div className="px-5 py-10 text-center space-y-3">
+        <p className="text-[12.5px] text-[#FCA5A5]">
           {tabState.error ?? 'Gagal memuat data Sub-Accounts & Vaults.'}
         </p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="px-3.5 py-1.5 rounded-[8px] bg-[#161B22] border border-white/[0.08] text-[12px] text-[#F5F7FA] hover:bg-[#1E2530] cursor-pointer"
-        >
+        <Button variant="secondary" size="sm" onClick={onRetry}>
           Coba Lagi
-        </button>
+        </Button>
       </div>
     );
   }
@@ -88,11 +77,11 @@ export function SubAccountsVaultsTab({
 
   if (parsedSubs.length === 0 && vaults.length === 0) {
     return (
-      <div className="px-6 py-12 text-center space-y-1.5">
-        <p className="text-[13.5px] font-medium text-[#E5E7EB]">
+      <div className="px-5 py-12 text-center space-y-1.5">
+        <p className="text-[13px] font-medium text-text-body">
           Tidak ditemukan Sub-Account maupun Vault Equity
         </p>
-        <p className="text-[12px] text-[#5A6372]">
+        <p className="text-[11.5px] text-text-muted">
           Alamat ini tidak memiliki sub-account aktif dan tidak menyetor dana ke vault Hyperliquid.
         </p>
       </div>
@@ -100,67 +89,66 @@ export function SubAccountsVaultsTab({
   }
 
   return (
-    <div className="divide-y divide-white/[0.04]">
-      {/* Section 1: Sub-Accounts (Borderless, Zero Card-ception) */}
+    <div className="divide-y divide-white/[0.08]">
+      {/* Section 1: Sub-Accounts */}
       <div>
-        <div className="px-6 pt-5 pb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[13.5px] font-semibold text-[#F5F7FA]">
+        <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-text-primary">
             Sub-Accounts ({parsedSubs.length})
           </h3>
-          <span className="text-[11px] text-[#5A6372] tabular-nums-strict">
-            Total Ekuitas Sub-Account {formatCompactUsd(totalSubEquity, { hideBalances })} · Klik
-            Pantau untuk inspeksi langsung
+          <span className="text-[11px] text-text-muted num-mono">
+            Total Ekuitas {formatCompactUsd(totalSubEquity, { hideBalances })}
           </span>
         </div>
 
         {parsedSubs.length === 0 ? (
-          <div className="px-6 pb-6 pt-2 text-[12px] text-[#5A6372]">
+          <div className="px-5 pb-5 text-[12px] text-text-muted">
             Tidak ada sub-account terdaftar pada wallet ini.
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse">
+            <table className="w-full min-w-[720px] border-collapse">
               <thead>
-                <tr className="h-[36px] border-y border-white/[0.04] text-[10px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-                  <th className="pl-6 pr-2 text-left">SUB-ACCOUNT &amp; ALAMAT</th>
-                  <th className="px-2 text-right">EKUITAS PERP</th>
-                  <th className="px-2 text-right">EKUITAS SPOT</th>
-                  <th className="px-2 text-right">POSISI AKTIF</th>
-                  <th className="pl-2 pr-6 text-right">AKSI</th>
+                <tr className="h-[34px] bg-surface-plot/70 border-y border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+                  <th className="pl-5 pr-2 text-left">Sub-Account &amp; Alamat</th>
+                  <th className="px-2 text-right">Ekuitas Perp</th>
+                  <th className="px-2 text-right">Ekuitas Spot</th>
+                  <th className="px-2 text-right">Posisi Aktif</th>
+                  <th className="pl-2 pr-5 text-right">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.04]">
+              <tbody className="divide-y divide-white/[0.05]">
                 {parsedSubs.map(({ sub, perpEq, spotEq, activePerps, activeSpots }) => (
                   <tr
                     key={sub.subAccountUser}
-                    className="h-[54px] hover:bg-white/[0.02] transition-colors"
+                    className="h-[52px] hover:bg-white/[0.025] transition-colors"
                   >
-                    <td className="pl-6 pr-2 align-middle">
-                      <div className="text-[13px] font-semibold text-[#F5F7FA]">
+                    <td className="pl-5 pr-2 align-middle">
+                      <div className="text-[12.5px] font-semibold text-text-primary">
                         {sub.name || 'Sub-Account'}
                       </div>
-                      <div className="text-[11px] text-[#5A6372] tabular-nums-strict">
+                      <div className="text-[10.5px] text-text-muted num-mono">
                         {shortenAddress(sub.subAccountUser, 10, 6)}
                       </div>
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] font-semibold text-[#F5F7FA]">
+                    <td className="px-2 text-right align-middle num-mono text-[12.5px] font-semibold text-text-primary">
                       {perpEq > 0 ? (
                         formatUsd(perpEq, { hideBalances })
                       ) : (
-                        <span className="text-[#5A6372] font-normal">$0.00</span>
+                        <span className="text-text-dim font-normal">$0.00</span>
                       )}
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] text-[#8B94A3]">
+                    <td className="px-2 text-right align-middle num-mono text-[12.5px] text-text-secondary">
                       {formatUsd(spotEq, { hideBalances })}
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[12px] text-[#8B94A3]">
+                    <td className="px-2 text-right align-middle num-mono text-[11.5px] text-text-secondary">
                       {activePerps} Perp · {activeSpots} Spot
                     </td>
 
-                    <td className="pl-2 pr-6 text-right align-middle">
+                    <td className="pl-2 pr-5 text-right align-middle">
                       <button
                         type="button"
                         onClick={() =>
@@ -169,9 +157,9 @@ export function SubAccountsVaultsTab({
                             sub.name || shortenAddress(sub.subAccountUser),
                           )
                         }
-                        className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#E5E7EB] hover:text-[#F5F7FA] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[12px] font-semibold text-accent-brand hover:underline transition-colors cursor-pointer"
                       >
-                        <span className="text-[#D4F63D] font-bold">+</span>
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Pantau Sub-Account</span>
                       </button>
                     </td>
@@ -183,34 +171,33 @@ export function SubAccountsVaultsTab({
         )}
       </div>
 
-      {/* Section 2: Vault Equities (Borderless) */}
+      {/* Section 2: Vault Equities */}
       <div>
-        <div className="px-6 pt-5 pb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[13.5px] font-semibold text-[#F5F7FA]">
+        <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-text-primary">
             Vault Equities ({vaults.length})
           </h3>
-          <span className="text-[11px] text-[#5A6372] tabular-nums-strict">
-            Total Ekuitas Vault {formatUsd(totalVaultEquity, { hideBalances })} · {vaults.length}{' '}
-            vault aktif
+          <span className="text-[11px] text-text-muted num-mono">
+            Total Ekuitas Vault {formatUsd(totalVaultEquity, { hideBalances })}
           </span>
         </div>
 
         {vaults.length === 0 ? (
-          <div className="px-6 pb-6 pt-2 text-[12px] text-[#5A6372]">
+          <div className="px-5 pb-5 text-[12px] text-text-muted">
             Tidak ada saldo ekuitas di vault Hyperliquid.
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px] border-collapse">
+            <table className="w-full min-w-[660px] border-collapse">
               <thead>
-                <tr className="h-[36px] border-y border-white/[0.04] text-[10px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-                  <th className="pl-6 pr-2 text-left">VAULT &amp; ALAMAT</th>
-                  <th className="px-2 text-right">EKUITAS USD</th>
-                  <th className="px-2 text-right">STATUS LOCK TIME</th>
-                  <th className="pl-2 pr-6 text-right">EXPLORER</th>
+                <tr className="h-[34px] bg-surface-plot/70 border-y border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+                  <th className="pl-5 pr-2 text-left">Vault &amp; Alamat</th>
+                  <th className="px-2 text-right">Ekuitas USD</th>
+                  <th className="px-2 text-right">Status Lock Time</th>
+                  <th className="pl-2 pr-5 text-right">Explorer</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.04]">
+              <tbody className="divide-y divide-white/[0.05]">
                 {vaults.map((v) => {
                   const equityVal = Number(v.equity) || 0;
                   const lockedUntil = v.lockedUntilTimestamp ?? 0;
@@ -219,46 +206,46 @@ export function SubAccountsVaultsTab({
                   return (
                     <tr
                       key={v.vaultAddress}
-                      className="h-[54px] hover:bg-white/[0.02] transition-colors"
+                      className="h-[52px] hover:bg-white/[0.025] transition-colors"
                     >
-                      <td className="pl-6 pr-2 align-middle">
-                        <div className="text-[13px] font-semibold text-[#F5F7FA]">
+                      <td className="pl-5 pr-2 align-middle">
+                        <div className="text-[12.5px] font-semibold text-text-primary">
                           Hyperliquid Vault
                         </div>
-                        <div className="text-[11px] text-[#5A6372] tabular-nums-strict">
+                        <div className="text-[10.5px] text-text-muted num-mono">
                           {shortenAddress(v.vaultAddress, 10, 6)}
                         </div>
                       </td>
 
-                      <td className="px-2 text-right align-middle text-[13px] font-semibold text-[#F5F7FA]">
+                      <td className="px-2 text-right align-middle text-[12.5px] font-semibold text-text-primary">
                         <HeroNumber value={equityVal} hideBalances={hideBalances} />
                       </td>
 
-                      <td className="px-2 text-right align-middle text-[12px] tabular-nums-strict">
+                      <td className="px-2 text-right align-middle text-[11.5px] num-mono">
                         {isLocked ? (
                           <span>
-                            <span className="text-[#EAB308] font-medium">Locked</span>
-                            <span className="text-[#6E7785]">
+                            <span className="text-risk-med font-semibold">Locked</span>
+                            <span className="text-text-muted">
                               {' '}
                               · s.d. {formatWibDateTime(lockedUntil)}
                             </span>
                           </span>
                         ) : (
                           <span>
-                            <span className="text-[#22C55E] font-medium">Unlocked</span>
-                            <span className="text-[#6E7785]"> · Siap ditarik</span>
+                            <span className="text-perp-long font-semibold">Unlocked</span>
+                            <span className="text-text-muted font-sans"> · Siap ditarik</span>
                           </span>
                         )}
                       </td>
 
-                      <td className="pl-2 pr-6 text-right align-middle">
+                      <td className="pl-2 pr-5 text-right align-middle">
                         <a
                           href={getHyperliquidExplorerUrl(v.vaultAddress)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[12px] text-[#8B94A3] hover:text-[#F5F7FA] transition-colors"
+                          className="inline-flex items-center gap-1 text-[11.5px] text-text-secondary hover:text-accent-brand transition-colors"
                         >
-                          <span>HL Explorer</span>
+                          <span>Explorer</span>
                           <ExternalLink className="w-3 h-3 opacity-70" />
                         </a>
                       </td>

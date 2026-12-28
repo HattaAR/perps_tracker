@@ -4,7 +4,7 @@ export interface ToastItem {
   id: string;
   title: string;
   description?: string;
-  tone: 'lime' | 'success' | 'warning' | 'error';
+  tone: 'brand' | 'success' | 'warning' | 'error';
 }
 
 interface ToastContainerProps {
@@ -12,11 +12,18 @@ interface ToastContainerProps {
   onDismiss: (id: string) => void;
 }
 
-const TONE_BAR: Record<ToastItem['tone'], string> = {
-  lime: 'bg-[#D4F63D]',
-  success: 'bg-[#22C55E]',
-  warning: 'bg-[#EAB308]',
-  error: 'bg-[#EF4444]',
+const TONE_DOT: Record<ToastItem['tone'], string> = {
+  brand: 'bg-accent-brand',
+  success: 'bg-perp-long',
+  warning: 'bg-risk-med',
+  error: 'bg-perp-short',
+};
+
+const TONE_BORDER: Record<ToastItem['tone'], string> = {
+  brand: 'border-accent-brand-border',
+  success: 'border-perp-long/30',
+  warning: 'border-risk-med/30',
+  error: 'border-perp-short/30',
 };
 
 export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
@@ -25,18 +32,23 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-[360px] w-full pointer-events-none"
+      className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-[360px] w-[calc(100vw-2rem)] sm:w-full pointer-events-none"
     >
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto rounded-[12px] bg-[#161B22] border border-white/[0.10] shadow-2xl px-3.5 py-3 flex items-start gap-3"
+          className={`pointer-events-auto rounded-[8px] bg-surface-elevated border px-3.5 py-3 flex items-start gap-2.5 ${TONE_BORDER[toast.tone]}`}
         >
-          <span className={`w-[3px] self-stretch rounded-full shrink-0 ${TONE_BAR[toast.tone]}`} />
+          <span
+            className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${TONE_DOT[toast.tone]}`}
+            aria-hidden="true"
+          />
           <div className="flex-1 min-w-0 space-y-0.5">
-            <div className="text-[12.5px] font-semibold text-[#F5F7FA]">{toast.title}</div>
+            <div className="text-[12.5px] font-semibold text-text-primary leading-snug">
+              {toast.title}
+            </div>
             {toast.description ? (
-              <div className="text-[11px] text-[#8B94A3] leading-[1.45] truncate">
+              <div className="text-[11.5px] text-text-secondary leading-[1.45] truncate">
                 {toast.description}
               </div>
             ) : null}
@@ -45,7 +57,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
             type="button"
             onClick={() => onDismiss(toast.id)}
             aria-label="Tutup notifikasi"
-            className="text-[#6E7785] hover:text-[#F5F7FA] transition-colors cursor-pointer"
+            className="w-6 h-6 -mr-1 -mt-0.5 rounded-[5px] flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>

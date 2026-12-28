@@ -1,10 +1,11 @@
 import { memo, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Check, Copy, Download, Upload, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, Upload, X } from 'lucide-react';
 import type { WatchlistValidationIssue } from '../../schemas/watchlistExport';
 import type {
   WatchlistImportMode,
   WatchlistImportResult,
 } from '../../services/watchlistBackup';
+import { Button, SegmentedControl, type SegmentedOption } from '../ui/Primitives';
 
 interface BackupJsonModalProps {
   open: boolean;
@@ -13,6 +14,11 @@ interface BackupJsonModalProps {
   onExportJson: () => string;
   onImportJson: (rawJson: string, mode: WatchlistImportMode) => Promise<WatchlistImportResult>;
 }
+
+const IMPORT_MODE_OPTIONS: readonly SegmentedOption<WatchlistImportMode>[] = [
+  { value: 'merge', label: 'Merge (Gabungkan)' },
+  { value: 'replace', label: 'Replace (Timpa Semua)' },
+];
 
 export const BackupJsonModal = memo(function BackupJsonModal({
   open,
@@ -44,8 +50,13 @@ export const BackupJsonModal = memo(function BackupJsonModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -125,95 +136,70 @@ export const BackupJsonModal = memo(function BackupJsonModal({
       role="dialog"
       aria-modal="true"
       aria-label="Export / Import Watchlist JSON"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+      data-testid="backup-json-modal"
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[680px] rounded-[16px] bg-[#0E1116] border border-white/[0.08] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="w-full max-w-[640px] rounded-[10px] bg-surface-panel border border-white/[0.12] overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header (Frame 3 Blok 2B) */}
-        <div className="px-6 py-4 border-b border-white/[0.04] flex items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-[14.5px] font-semibold text-[#F5F7FA]">
+        <div className="px-5 py-4 bg-rail border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
+            <h2 className="text-[15px] font-semibold text-text-primary">
               Export / Import Watchlist JSON
             </h2>
-            <span className="text-[11px] text-[#5A6372]">
-              Skema v1 · Validasi Zod Strict
-            </span>
+            <span className="text-[11px] text-text-muted">Skema v1 · Validasi Zod Strict</span>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="icon"
             onClick={onClose}
             aria-label="Tutup modal"
-            className="p-1 rounded-md text-[#6E7785] hover:text-[#F5F7FA] hover:bg-white/[0.05] transition-colors cursor-pointer"
+            className="shrink-0"
           >
-            <X className="w-4 h-4" />
-          </button>
+            <X className="w-4 h-4 text-text-secondary" />
+          </Button>
         </div>
 
-        {/* Section 1: Export */}
-        <div className="px-6 py-4 border-b border-white/[0.04] flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <div className="text-[12.5px] font-semibold text-[#F5F7FA]">
-              Cadangkan Watchlist Lokal ({walletCount} Wallet)
+        <div className="px-5 py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-[12.5px] font-semibold text-text-primary">
+              Cadangkan Watchlist Lokal (<span className="num-mono">{walletCount}</span> Wallet)
             </div>
-            <div className="text-[11px] text-[#6E7785]">
+            <div className="text-[11px] text-text-muted">
               Termasuk label, catatan pribadi, tag &amp; status Pin · Tanpa cache harga
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopyExport}
-              className="h-[31px] px-3 rounded-[8px] hover:bg-white/[0.05] inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#8B94A3] hover:text-[#F5F7FA] transition-colors cursor-pointer"
-            >
+            <Button variant="ghost" size="sm" onClick={() => void handleCopyExport()}>
               {copiedExport ? (
-                <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+                <Check className="w-3.5 h-3.5 text-perp-long" />
               ) : (
-                <Copy className="w-3.5 h-3.5" />
+                <Copy className="w-3.5 h-3.5 text-text-secondary" />
               )}
               <span>{copiedExport ? 'Tersalin' : 'Salin JSON'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadExport}
-              className="h-[31px] px-3.5 rounded-[8px] bg-[#161B22] hover:bg-[#1E2530] border border-white/[0.09] inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#F5F7FA] transition-colors cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-[#8B94A3]" />
+            </Button>
+            <Button variant="secondary" size="sm" onClick={handleDownloadExport}>
+              <Download className="w-3.5 h-3.5 text-text-secondary" />
               <span>Export JSON</span>
-            </button>
+            </Button>
           </div>
         </div>
 
-        {/* Section 2: Import (File Upload OR Direct JSON Paste) */}
-        <div className="px-6 py-4 space-y-3.5 overflow-y-auto">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-[11.5px]">
-              <span className="text-[#6E7785]">Mode Impor:</span>
-              <button
-                type="button"
-                onClick={() => setImportMode('merge')}
-                className={`px-2.5 py-1 rounded-[6px] transition-colors cursor-pointer ${
-                  importMode === 'merge'
-                    ? 'bg-[#161B22] text-[#F5F7FA] font-semibold'
-                    : 'text-[#6E7785] hover:text-[#E5E7EB]'
-                }`}
-              >
-                Merge (Gabungkan)
-              </button>
-              <button
-                type="button"
-                onClick={() => setImportMode('replace')}
-                className={`px-2.5 py-1 rounded-[6px] transition-colors cursor-pointer ${
-                  importMode === 'replace'
-                    ? 'bg-[#161B22] text-[#F5F7FA] font-semibold'
-                    : 'text-[#6E7785] hover:text-[#E5E7EB]'
-                }`}
-              >
-                Replace (Timpa Semua)
-              </button>
+        <div className="px-5 py-4 space-y-3.5 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+              <span className="text-text-secondary">Mode Impor:</span>
+              <SegmentedControl
+                options={IMPORT_MODE_OPTIONS}
+                value={importMode}
+                onChange={setImportMode}
+                ariaLabel="Mode impor watchlist JSON"
+                size="xs"
+                accentActive
+              />
             </div>
 
             <div>
@@ -224,14 +210,14 @@ export const BackupJsonModal = memo(function BackupJsonModal({
                 onChange={handleFileChange}
                 className="hidden"
               />
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#D5DCE6] hover:text-[#F5F7FA] transition-colors cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-[#D4F63D]" />
+                <Upload className="w-3.5 h-3.5 text-accent-brand" />
                 <span>Pilih File .json</span>
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -242,22 +228,25 @@ export const BackupJsonModal = memo(function BackupJsonModal({
               setPastedJson(e.target.value);
               if (validationErrors.length > 0) setValidationErrors([]);
             }}
-            placeholder='Atau tempel isi file JSON backup di sini: {"schemaVersion": 1, "exportedAt": "...", "wallets": [...]}'
-            className="w-full rounded-[10px] bg-[#11141A] border border-white/[0.07] p-3 text-[11.5px] leading-[1.55] text-[#E5E7EB] placeholder:text-[#454D5A] num-mono focus:outline-none focus:border-white/[0.16] resize-y"
+            aria-label="Tempel isi file JSON backup"
+            placeholder='Tempel isi file JSON backup di sini: {"schemaVersion": 1, "exportedAt": "...", "wallets": [...]}'
+            className="w-full rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border p-3 text-[11.5px] leading-[1.55] text-text-body placeholder:text-text-dim num-mono resize-y transition-colors"
           />
 
-          {/* Strict Zod Validation Error Box (Frame 3 Blok 2B) */}
           {validationErrors.length > 0 ? (
             <div
               role="alert"
-              className="rounded-[10px] bg-[#1C1013] border border-[#EF4444]/[0.22] px-3.5 py-3 flex items-start gap-3"
+              data-testid="backup-zod-error"
+              className="rounded-[7px] bg-[#191012] border border-[#E55353]/30 px-3.5 py-3 flex items-start gap-2.5"
             >
-              <span className="w-[3px] self-stretch rounded-full bg-[#EF4444] shrink-0" />
+              <AlertTriangle
+                className="w-4 h-4 text-perp-short shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
               <div className="space-y-1 min-w-0">
                 <div className="text-[12px] font-semibold text-[#FECACA]">
                   Validasi Zod Strict Gagal
-                  {selectedFileName ? ` — File ${selectedFileName}` : ''} Ditolak (Data Lama
-                  Aman)
+                  {selectedFileName ? ` — File ${selectedFileName}` : ''} Ditolak (Data Lama Aman)
                 </div>
                 <ul className="space-y-0.5 text-[11px] text-[#FCA5A5] num-mono">
                   {validationErrors.slice(0, 6).map((err, idx) => (
@@ -266,7 +255,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
                     </li>
                   ))}
                   {validationErrors.length > 6 ? (
-                    <li className="text-[#8B94A3]">
+                    <li className="text-text-secondary">
                       ...dan {validationErrors.length - 6} error lainnya
                     </li>
                   ) : null}
@@ -274,21 +263,26 @@ export const BackupJsonModal = memo(function BackupJsonModal({
               </div>
             </div>
           ) : null}
+        </div>
 
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-[11px] text-[#5A6372]">
-              {importMode === 'merge'
-                ? 'Alamat duplikat dilewati agar catatan & Pin lama tetap utuh.'
-                : 'Mode Replace mengganti seluruh watchlist secara atomik di Dexie.'}
-            </span>
-            <button
-              type="button"
+        <div className="px-5 py-3.5 bg-rail border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <span className="text-[11px] text-text-muted">
+            {importMode === 'merge'
+              ? 'Alamat duplikat dilewati agar catatan & Pin lama tetap utuh.'
+              : 'Mode Replace mengganti seluruh watchlist secara atomik di Dexie.'}
+          </span>
+          <div className="flex items-center gap-2 ml-auto">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              Tutup
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
               onClick={() => void runImport(pastedJson)}
               disabled={!pastedJson.trim() || isImporting}
-              className="h-[32px] px-4 rounded-[8px] bg-[#161B22] hover:bg-[#1E2530] disabled:opacity-40 border border-white/[0.10] text-[12px] font-semibold text-[#F5F7FA] transition-colors cursor-pointer"
             >
               {isImporting ? 'Memvalidasi...' : 'Validasi & Impor JSON'}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

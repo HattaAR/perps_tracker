@@ -16,6 +16,7 @@ import {
   formatUsd,
 } from '../../utils/format';
 import { formatWibTime } from '../../utils/timeWib';
+import { SegmentedControl, type SegmentedOption } from '../ui/Primitives';
 
 type FillFilterTab = 'ALL' | 'PERP' | 'SPOT';
 
@@ -29,29 +30,35 @@ interface TodayFillsPanelProps {
   hideBalances: boolean;
 }
 
+const MARKET_OPTIONS: readonly SegmentedOption<FillFilterTab>[] = [
+  { value: 'ALL', label: 'Semua' },
+  { value: 'PERP', label: 'Perp' },
+  { value: 'SPOT', label: 'Spot' },
+];
+
 function getActionBadgeSpec(group: GroupedOidFill): { label: string; className: string } {
   if (group.market === 'OUTCOME') {
     return {
       label: 'OUTCOME',
-      className: 'bg-[rgba(244,114,182,0.13)] text-[#F472B6]',
+      className: 'bg-[rgba(244,114,182,0.13)] text-outcome',
     };
   }
   if (group.isFlip) {
     return {
       label: `⇄ ${group.displayDir.toUpperCase()}`,
-      className: 'bg-[rgba(192,132,252,0.13)] text-[#C084FC]',
+      className: 'bg-[rgba(192,132,252,0.13)] text-perp-flip',
     };
   }
   if (group.market === 'SPOT') {
     if (group.displayDir === 'SPOT BUY') {
       return {
         label: 'SPOT BUY',
-        className: 'bg-[rgba(34,211,238,0.12)] text-[#22D3EE]',
+        className: 'bg-[rgba(56,189,248,0.12)] text-spot-buy',
       };
     }
     return {
       label: 'SPOT SELL',
-      className: 'bg-[rgba(251,146,60,0.12)] text-[#FB923C]',
+      className: 'bg-[rgba(229,169,59,0.12)] text-spot-sell',
     };
   }
 
@@ -59,18 +66,18 @@ function getActionBadgeSpec(group: GroupedOidFill): { label: string; className: 
   if (upper.includes('LONG')) {
     return {
       label: upper,
-      className: 'bg-[rgba(34,197,94,0.12)] text-[#22C55E]',
+      className: 'bg-[rgba(46,184,114,0.12)] text-perp-long',
     };
   }
   if (upper.includes('SHORT')) {
     return {
       label: upper,
-      className: 'bg-[rgba(239,68,68,0.12)] text-[#EF4444]',
+      className: 'bg-[rgba(229,83,83,0.12)] text-perp-short',
     };
   }
   return {
     label: upper || 'PERP',
-    className: 'bg-white/[0.07] text-[#E5E7EB]',
+    className: 'bg-white/[0.07] text-text-body',
   };
 }
 
@@ -96,7 +103,15 @@ export function TodayFillsPanel({
       marketFilter: mappedFilter,
       startOfTodayWibMs,
     });
-  }, [todayFills, spotLookup, allMids, walletAddress, minNotionalUsd, marketFilter, startOfTodayWibMs]);
+  }, [
+    todayFills,
+    spotLookup,
+    allMids,
+    walletAddress,
+    minNotionalUsd,
+    marketFilter,
+    startOfTodayWibMs,
+  ]);
 
   const toggleExpand = (key: string) => {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -105,70 +120,47 @@ export function TodayFillsPanel({
   const topSpotFlows = netSpotFlow?.byToken.slice(0, 4) ?? [];
 
   return (
-    <section
-      aria-label="Transaksi Hari Ini (WIB)"
-      className="rounded-[16px] bg-[#0E1116] border border-white/[0.07] px-6 pt-[22px] pb-4 flex flex-col"
-    >
-      {/* Header Row */}
-      <div className="flex items-center justify-between gap-2">
+    <section aria-label="Transaksi Hari Ini (WIB)" className="flex flex-col min-w-0">
+      {/* Inline Sub-Header */}
+      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h2 className="text-[15px] font-semibold text-[#F5F7FA]">
-            Transaksi Hari Ini
-          </h2>
-          <span className="text-[11.5px] text-[#5A6372]">· Sejak 00:00 WIB</span>
-        </div>
-        <span className="text-[11.5px] text-[#6E7785] tabular-nums-strict">
-          {groupedFills.length} grup oid · {todayFills.length} fill
-        </span>
-      </div>
-
-      {/* Controls Row */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          {(['ALL', 'PERP', 'SPOT'] as const).map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => setMarketFilter(opt)}
-              className={`h-[26px] px-2.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer ${
-                marketFilter === opt
-                  ? 'bg-[#161B22] text-[#F5F7FA] font-semibold'
-                  : 'text-[#6E7785] hover:text-[#E5E7EB]'
-              }`}
-            >
-              {opt === 'ALL' ? 'All' : opt === 'PERP' ? 'Perp' : 'Spot'}
-            </button>
-          ))}
+          <h3 className="text-[13px] font-semibold text-text-primary">Transaksi (Fills)</h3>
+          <span className="text-[11px] text-text-muted num-mono">
+            · {groupedFills.length} grup ({todayFills.length} fill)
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-[#5A6372]">
-          <span>Grup per oid ·</span>
+        <div className="flex items-center gap-2">
+          <SegmentedControl
+            options={MARKET_OPTIONS}
+            value={marketFilter}
+            onChange={setMarketFilter}
+            ariaLabel="Filter market transaksi"
+            size="xs"
+          />
+
           <button
             type="button"
-            onClick={() =>
-              setMinNotionalUsd((prev) => (prev === 1000 ? 0 : 1000))
-            }
-            title="Klik untuk beralih antara minimum $1,000 dan $0 (semua)"
-            className="h-[26px] px-2.5 rounded-[6px] bg-[#161B22] hover:bg-[#1E2530] border border-white/[0.07] text-[11px] font-semibold text-[#F5F7FA] transition-colors cursor-pointer tabular-nums-strict"
+            onClick={() => setMinNotionalUsd((prev) => (prev === 1000 ? 0 : 1000))}
+            title="Beralih antara minimum $1,000 dan $0 (semua)"
+            className="h-[26px] px-2.5 rounded-[6px] bg-surface-elevated hover:bg-surface-hover border border-border-default text-[10.5px] font-semibold text-text-primary transition-colors cursor-pointer num-mono"
           >
-            {minNotionalUsd > 0 ? `Min $${minNotionalUsd.toLocaleString('en-US')}` : 'Min $0 (Semua)'}
+            {minNotionalUsd > 0 ? `Min $${minNotionalUsd.toLocaleString('en-US')}` : 'Min $0'}
           </button>
         </div>
       </div>
 
-      {/* Borderless Net Spot Flow Strip (Non-Stablecoin) */}
-      <div className="mt-3 py-2.5 border-y border-white/[0.04] flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-          NET SPOT FLOW (NON-STABLECOIN)
+      {/* Net Spot Flow Strip */}
+      <div className="px-4 sm:px-5 py-2 border-b border-white/[0.06] bg-surface-plot/50 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+        <span className="font-medium text-text-muted uppercase tracking-[0.04em]">
+          Net Spot Flow (Non-Stablecoin)
         </span>
         {topSpotFlows.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-3 text-[11.5px] font-semibold tabular-nums-strict">
+          <div className="flex flex-wrap items-center gap-3 font-semibold num-mono">
             {topSpotFlows.map((item) => (
               <span
                 key={item.symbol}
-                className={
-                  item.netFlowUsd >= 0 ? 'text-[#22D3EE]' : 'text-[#FB923C]'
-                }
+                className={item.netFlowUsd >= 0 ? 'text-spot-buy' : 'text-spot-sell'}
               >
                 {item.symbol}{' '}
                 {formatCompactUsd(item.netFlowUsd, { signed: true, hideBalances })}
@@ -176,40 +168,37 @@ export function TodayFillsPanel({
             ))}
           </div>
         ) : (
-          <span className="text-[11px] text-[#5A6372]">
-            Belum ada arus Spot non-stablecoin hari ini
-          </span>
+          <span className="text-text-dim">Belum ada arus Spot non-stablecoin hari ini</span>
         )}
       </div>
 
-      {/* Borderless Grouped Activity Feed */}
       {groupedFills.length === 0 ? (
-        <div className="py-12 text-center space-y-1.5">
-          <p className="text-[13px] font-medium text-[#E5E7EB]">
+        <div className="px-5 py-12 text-center space-y-1.5">
+          <p className="text-[13px] font-medium text-text-body">
             {todayFills.length > 0 && minNotionalUsd > 0
               ? `Tidak ada order di atas $${minNotionalUsd.toLocaleString('en-US')}`
               : 'Belum ada transaksi sejak 00:00 WIB'}
           </p>
-          <p className="text-[11.5px] text-[#5A6372]">
+          <p className="text-[11.5px] text-text-muted">
             {todayFills.length > 0 && minNotionalUsd > 0
-              ? 'Klik tombol Min $1,000 di atas untuk menampilkan semua transaksi ($0).'
-              : 'Seluruh eksekusi Perp, HIP-3, Spot, maupun Outcome hari ini akan muncul di sini.'}
+              ? 'Klik Min $1,000 di atas untuk menampilkan semua transaksi ($0).'
+              : 'Seluruh eksekusi Perp, HIP-3, Spot, maupun Outcome hari ini tampil di sini.'}
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
-          <table className="w-full min-w-[580px] border-collapse">
+        <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
+          <table className="w-full min-w-[540px] border-collapse">
             <thead>
-              <tr className="h-[34px] border-b border-white/[0.04] text-[10px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-                <th className="pr-2 text-left">JAM WIB</th>
-                <th className="px-2 text-left">KOIN</th>
-                <th className="px-2 text-left">AKSI / GRUP OID</th>
-                <th className="px-2 text-right">HARGA</th>
-                <th className="px-2 text-right">NILAI USD</th>
-                <th className="pl-2 text-right">PNL / FEE</th>
+              <tr className="h-[34px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+                <th className="pl-4 sm:pl-5 pr-2 text-left">Jam WIB</th>
+                <th className="px-2 text-left">Koin</th>
+                <th className="px-2 text-left">Aksi / Grup OID</th>
+                <th className="px-2 text-right">Harga</th>
+                <th className="px-2 text-right">Nilai USD</th>
+                <th className="pl-2 pr-4 sm:pr-5 text-right">PnL / Fee</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.04]">
+            <tbody className="divide-y divide-white/[0.05]">
               {groupedFills.slice(0, 120).map((group) => {
                 const badge = getActionBadgeSpec(group);
                 const isExpanded = Boolean(expandedKeys[group.groupKey]);
@@ -221,37 +210,32 @@ export function TodayFillsPanel({
 
                 return (
                   <Fragment key={group.groupKey}>
-                    <tr className="h-[54px] hover:bg-white/[0.02] transition-colors">
-                      {/* JAM WIB */}
-                      <td className="pr-2 align-middle text-[11.5px] text-[#6E7785] tabular-nums-strict whitespace-nowrap">
+                    <tr className="h-[52px] hover:bg-white/[0.025] transition-colors">
+                      <td className="pl-4 sm:pl-5 pr-2 align-middle text-[11px] text-text-muted num-mono whitespace-nowrap">
                         {formatWibTime(group.latestTime).replace(' WIB', '')}
                       </td>
 
-                      {/* KOIN */}
                       <td className="px-2 align-middle">
-                        <span className="text-[12.5px] font-semibold text-[#F5F7FA]">
+                        <span className="text-[12.5px] font-semibold text-text-primary">
                           {group.resolved.displayName}
                         </span>
                       </td>
 
-                      {/* AKSI / GRUP OID */}
                       <td className="px-2 align-middle">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold tracking-[0.04em] ${badge.className}`}
+                            className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold tracking-[0.03em] ${badge.className}`}
                           >
                             {badge.label}
                           </span>
                           {group.resolved.isHip3 ? (
-                            <span className="text-[10.5px] text-[#C4B5FD]">
-                              · {group.resolved.dex}
-                            </span>
+                            <span className="text-[10px] text-hip3">· {group.resolved.dex}</span>
                           ) : null}
                           {hasMultiple ? (
                             <button
                               type="button"
                               onClick={() => toggleExpand(group.groupKey)}
-                              className="inline-flex items-center gap-0.5 text-[10.5px] text-[#6E7785] hover:text-[#F5F7FA] transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-0.5 text-[10.5px] text-text-muted hover:text-text-primary transition-colors cursor-pointer num-mono"
                             >
                               {isExpanded ? (
                                 <ChevronDown className="w-3 h-3" />
@@ -264,34 +248,31 @@ export function TodayFillsPanel({
                         </div>
                       </td>
 
-                      {/* HARGA */}
-                      <td className="px-2 text-right align-middle tabular-nums-strict text-[12px] text-[#8B94A3]">
+                      <td className="px-2 text-right align-middle num-mono text-[11.5px] text-text-secondary">
                         {formatPrice(group.avgPx)}
                       </td>
 
-                      {/* NILAI USD */}
-                      <td className="px-2 text-right align-middle tabular-nums-strict text-[12.5px] font-semibold text-[#F5F7FA]">
+                      <td className="px-2 text-right align-middle num-mono text-[12px] font-semibold text-text-primary">
                         {formatUsd(group.totalNotionalUsd, { hideBalances, decimals: 0 })}
                       </td>
 
-                      {/* PNL / FEE */}
-                      <td className="pl-2 text-right align-middle tabular-nums-strict">
+                      <td className="pl-2 pr-4 sm:pr-5 text-right align-middle num-mono">
                         <div
-                          className={`text-[12px] font-semibold ${
+                          className={`text-[11.5px] font-semibold ${
                             group.totalClosedPnlUsd > 1e-6
-                              ? 'text-[#22C55E]'
+                              ? 'text-perp-long'
                               : group.totalClosedPnlUsd < -1e-6
-                                ? 'text-[#EF4444]'
-                                : 'text-[#6E7785] font-normal'
+                                ? 'text-perp-short'
+                                : 'text-text-muted font-normal'
                           }`}
                         >
                           {Math.abs(group.totalClosedPnlUsd) > 1e-6
                             ? formatUsd(group.totalClosedPnlUsd, { signed: true, hideBalances })
                             : '$0.00'}
                         </div>
-                        <div className="text-[10.5px] text-[#5A6372]">
+                        <div className="text-[10px] text-text-muted">
                           {feeIsRebate ? (
-                            <span className="text-[#22C55E]">
+                            <span className="text-perp-long">
                               Rebate +{formatUsd(Math.abs(group.totalFeeUsd), { hideBalances })}
                             </span>
                           ) : (
@@ -302,29 +283,28 @@ export function TodayFillsPanel({
                       </td>
                     </tr>
 
-                    {/* Expanded raw partial fills (subtle bg, zero nested border card) */}
                     {isExpanded && hasMultiple
                       ? group.rawFills.map((sub) => (
                           <tr
                             key={`${sub.raw.coin}:${sub.raw.tid}`}
-                            className="h-[38px] bg-[#12151C] text-[11px] text-[#6E7785]"
+                            className="h-[36px] bg-surface-expand text-[10.5px] text-text-muted"
                           >
-                            <td className="pr-2 pl-3 align-middle tabular-nums-strict">
+                            <td className="pl-6 pr-2 align-middle num-mono">
                               {formatWibTime(sub.raw.time).replace(' WIB', '')}
                             </td>
-                            <td className="px-2 align-middle text-[#8B94A3]">
+                            <td className="px-2 align-middle text-text-secondary num-mono">
                               tid {sub.raw.tid}
                             </td>
                             <td className="px-2 align-middle">
                               {sub.raw.dir} · {formatSize(sub.sz)}
                             </td>
-                            <td className="px-2 text-right align-middle tabular-nums-strict">
+                            <td className="px-2 text-right align-middle num-mono">
                               {formatPrice(sub.px)}
                             </td>
-                            <td className="px-2 text-right align-middle tabular-nums-strict">
+                            <td className="px-2 text-right align-middle num-mono">
                               {formatUsd(sub.notionalUsd, { hideBalances })}
                             </td>
-                            <td className="pl-2 text-right align-middle tabular-nums-strict">
+                            <td className="pl-2 pr-4 sm:pr-5 text-right align-middle num-mono">
                               Fee {sub.feeUsd < 0 ? '+' : '-'}
                               {formatUsd(Math.abs(sub.feeUsd), { hideBalances })}
                             </td>
@@ -337,7 +317,7 @@ export function TodayFillsPanel({
             </tbody>
           </table>
           {groupedFills.length > 120 ? (
-            <div className="pt-3 text-center text-[11px] text-[#5A6372]">
+            <div className="py-2.5 text-center text-[11px] text-text-muted border-t border-white/[0.05]">
               Menampilkan 120 dari {groupedFills.length} grup transaksi hari ini.
             </div>
           ) : null}

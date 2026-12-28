@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, Lock, RefreshCw, Square } from 'lucide-react';
+import { Inbox, Plus } from 'lucide-react';
 import {
   buildSpotMetaLookup,
   computeOverviewKpis,
@@ -23,19 +23,23 @@ import type { WatchlistImportMode } from './services/watchlistBackup';
 import type { SweepIntervalMode } from './services/sweepEngine';
 import { MAX_WS_USER_FILLS_SUBSCRIPTIONS } from './services/wsManager';
 import {
-  WatchlistSidebar,
+  AppTopBar,
   type AppActiveView,
-} from './components/layout/WatchlistSidebar';
+  type TopNavSection,
+} from './components/layout/AppTopBar';
+import { WatchlistRightRail } from './components/layout/WatchlistRightRail';
 import {
   OverviewPage,
+  type OverviewBottomTab,
   type OverviewNavigateTarget,
 } from './components/overview/OverviewPage';
 import { WalletHeader } from './components/wallet/WalletHeader';
 import { KpiStrip } from './components/wallet/KpiStrip';
 import { PnlChart } from './components/wallet/PnlChart';
-import { WalletDetailTabs } from './components/tabs/WalletDetailTabs';
-import { TodayFillsPanel } from './components/activity/TodayFillsPanel';
-import { TodayTransfersPanel } from './components/activity/TodayTransfersPanel';
+import {
+  WalletDetailTabs,
+  type WalletPanelTabId,
+} from './components/tabs/WalletDetailTabs';
 import {
   FillsCapWarningBanner,
   FriendlyErrorBanner,
@@ -46,6 +50,7 @@ import {
 import { AddWalletSmartPasteModal } from './components/modals/AddWalletSmartPasteModal';
 import { EditWalletModal } from './components/modals/EditWalletModal';
 import { BackupJsonModal } from './components/modals/BackupJsonModal';
+import { Button } from './components/ui/Primitives';
 import {
   ToastContainer,
   type ToastItem,
@@ -58,159 +63,9 @@ import {
   type PortfolioScope,
 } from './hooks/useSingleWalletData';
 import { useThrottledValue } from './hooks/useThrottledValue';
-import { useSweepProgress } from './store/sweepProgressStore';
 import { shortenAddress } from './utils/format';
 
 const MAX_PINNED_LIVE_WS = MAX_WS_USER_FILLS_SUBSCRIPTIONS - 1;
-
-interface CompactSweepStripProps {
-  totalWallets: number;
-  mmWalletCount: number;
-  nonMmWalletCount: number;
-  positionsSyncedCount: number;
-  nonMmFillsSyncedCount: number;
-  ledgerSyncedCount: number;
-  isLeader: boolean;
-  sweepIntervalMode: SweepIntervalMode;
-  onSelectOverview: () => void;
-  onChangeSweepIntervalMode: (mode: SweepIntervalMode) => void;
-  onRefreshAll: () => void;
-  onCancelSweep: () => void;
-}
-
-/**
- * Isolated leaf strip subscribing directly to `sweepProgressStore` so Worker
- * `PROGRESS` ticks NEVER re-render `App.tsx`, `WatchlistSidebar`, or `PnlChart`.
- */
-const CompactSweepStrip = memo(function CompactSweepStrip({
-  totalWallets,
-  mmWalletCount,
-  nonMmWalletCount,
-  positionsSyncedCount,
-  nonMmFillsSyncedCount,
-  ledgerSyncedCount,
-  isLeader,
-  sweepIntervalMode,
-  onSelectOverview,
-  onChangeSweepIntervalMode,
-  onRefreshAll,
-  onCancelSweep,
-}: CompactSweepStripProps) {
-  const sweepProgress = useSweepProgress();
-
-  const posCount = Math.min(
-    totalWallets,
-    sweepProgress.running ? sweepProgress.positionsSynced : positionsSyncedCount,
-  );
-  const nonMmFillsCount = Math.min(
-    nonMmWalletCount,
-    sweepProgress.running
-      ? (sweepProgress.nonMmFillsSynced ??
-        Math.min(nonMmWalletCount, sweepProgress.fillsSynced))
-      : nonMmFillsSyncedCount,
-  );
-  const ledgerCount = Math.min(
-    totalWallets,
-    sweepProgress.running ? sweepProgress.ledgerSynced : ledgerSyncedCount,
-  );
-
-  return (
-    <div
-      aria-label="Kontrol Sapuan Ringkas"
-      className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/[0.05] text-[11.5px]"
-    >
-      <div className="flex flex-wrap items-center gap-2.5 text-[#6E7785] tabular-nums-strict">
-        <button
-          type="button"
-          onClick={onSelectOverview}
-          className="inline-flex items-center gap-1.5 text-[#8B94A3] hover:text-[#F5F7FA] font-medium transition-colors cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Overview</span>
-        </button>
-        <span className="text-[#38404D]">·</span>
-        <span className="inline-flex items-center gap-1.5 text-[#8B94A3]">
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              !isLeader
-                ? 'bg-[#94A3B8]'
-                : sweepProgress.running
-                  ? 'bg-[#D4F63D] animate-pulse'
-                  : 'bg-[#22C55E]'
-            }`}
-          />
-          <span>
-            Positions {posCount}/{totalWallets} · Fills {nonMmFillsCount}/{nonMmWalletCount}
-            {mmWalletCount > 0 ? ` (${mmWalletCount} MM on-demand)` : ''} · Ledger {ledgerCount}/
-            {totalWallets}
-          </span>
-        </span>
-      </div>
-
-      {!isLeader ? (
-        <span className="inline-flex items-center gap-1.5 text-[11px] text-[#8B94A3]">
-          <Lock className="w-3 h-3 text-[#F59E0B]" />
-          <span>Mode Pasif · Read-Cache</span>
-        </span>
-      ) : (
-        <div className="flex items-center gap-2">
-          <div
-            role="group"
-            aria-label="Interval sapuan latar belakang"
-            className="h-[26px] rounded-[7px] bg-[#11141A] border border-white/[0.06] p-0.5 inline-flex items-center"
-          >
-            {(
-              [
-                { mode: '1m', label: '1m' },
-                { mode: '2m', label: '2m' },
-                { mode: '5m', label: '5m' },
-                { mode: 'manual', label: 'Manual' },
-              ] as const
-            ).map((opt) => {
-              const active = sweepIntervalMode === opt.mode;
-              return (
-                <button
-                  key={opt.mode}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChangeSweepIntervalMode(opt.mode)}
-                  className={`h-full px-1.5 rounded-[5px] text-[10.5px] tabular-nums-strict transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#161B22] text-[#D4F63D] font-semibold'
-                      : 'text-[#6E7785] hover:text-[#E5E7EB]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {sweepProgress.running ? (
-            <button
-              type="button"
-              onClick={onCancelSweep}
-              className="h-[26px] px-2.5 rounded-[7px] bg-[#161B22] hover:bg-[#1E2530] border border-white/[0.08] inline-flex items-center gap-1.5 text-[11px] font-medium text-[#FEF08A] transition-colors cursor-pointer"
-            >
-              <Square className="w-2.5 h-2.5 fill-current" />
-              <span>Hentikan Sapuan</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onRefreshAll}
-              disabled={totalWallets === 0}
-              className="h-[26px] px-2.5 rounded-[7px] hover:bg-white/[0.05] disabled:opacity-40 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8B94A3] hover:text-[#F5F7FA] transition-colors cursor-pointer"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>Refresh Semua</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-});
 
 export function App() {
   const wallets = useWatchlistStore((s) => s.wallets);
@@ -228,7 +83,9 @@ export function App() {
   const syncWalletsFromExternal = useWatchlistStore((s) => s.syncWalletsFromExternal);
 
   const [activeView, setActiveView] = useState<AppActiveView>('overview');
-  const [activeTab, setActiveTab] = useState<DetailTabId>('perp');
+  const [topNavSection, setTopNavSection] = useState<TopNavSection>('overview');
+  const [overviewBottomTab, setOverviewBottomTab] = useState<OverviewBottomTab>('feed');
+  const [activePanelTab, setActivePanelTab] = useState<WalletPanelTabId>('perp');
   const [pendingScrollToTransfers, setPendingScrollToTransfers] = useState(false);
   const [realizedScope, setRealizedScope] = useState<RealizedPnlScope>('ALL');
   const [portfolioScope, setPortfolioScope] = useState<PortfolioScope>('ALL');
@@ -238,6 +95,7 @@ export function App() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState<WatchlistWalletRecord | null>(null);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
@@ -272,7 +130,7 @@ export function App() {
     };
   }, []);
 
-  // Hydrate watchlist from Dexie & run WIB auto-pruning on app mount
+  // Hydrate watchlist from Dexie & run WIB auto-pruning on mount
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -287,7 +145,7 @@ export function App() {
     };
   }, [hydrateFromDb]);
 
-  // Cross-tab live sync for `wallets` table (Dexie BroadcastChannel + localStorage `storage` event)
+  // Cross-tab live sync for `wallets` table
   const liveDbWallets = useLiveQuery(
     () => trackerDb.wallets.orderBy('sortOrder').toArray(),
     [],
@@ -314,8 +172,7 @@ export function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, [syncWalletsFromExternal]);
 
-  // Live Dexie snapshot query ONLY (NEVER scans raw `fillsToday` table!),
-  // throttled at 500ms so Sidebar & Top Aggregation Bar never re-render 22x/sec during sweeps.
+  // Live Dexie snapshot query throttled at 500ms (NEVER scans raw `fillsToday`)
   const rawLiveSnapshots = useLiveQuery(() => trackerDb.walletSnapshots.toArray(), [], []);
   const liveSnapshots = useThrottledValue(rawLiveSnapshots, 500);
 
@@ -327,8 +184,6 @@ export function App() {
     return map;
   }, [liveSnapshots]);
 
-  // O(W) lightweight Overview snapshot summary (never reads raw `fillsToday`),
-  // synced with `excludeMarketMakers` so Sidebar high-liq dot matches Overview 1:1.
   const overviewSnapshotSummary = useMemo(
     () =>
       computeOverviewKpis({
@@ -345,7 +200,6 @@ export function App() {
   );
 
   const existingAddresses = useMemo(() => wallets.map((w) => w.address), [wallets]);
-
   const totalPinnedCount = useMemo(
     () => wallets.filter((w) => w.pinned).length,
     [wallets],
@@ -354,7 +208,6 @@ export function App() {
   const effectiveAddress = selectedAddress ?? wallets[0]?.address ?? null;
   const activeWalletAddressForEngine = activeView === 'wallet' ? effectiveAddress : null;
 
-  // Track active HIP-3 DEXes from Dexie snapshot for dynamic WS allMids subscription
   const activeHip3DexsFromSnapshot = useMemo(() => {
     if (!activeWalletAddressForEngine) return [] as string[];
     const snap = snapshotsByAddress.get(activeWalletAddressForEngine);
@@ -389,8 +242,8 @@ export function App() {
 
   const sweepIntervalMode: SweepIntervalMode = uiPrefs.sweepIntervalMode ?? '2m';
 
-  // Realtime Engine: Single-Tab Lock + Dedicated Sweep Web Worker (700w + 400w) + WS + Visibility Auto-Pause
-  // NOTE: Never subscribes to `liveMidsStore` OR `sweepProgressStore`, so neither price ticks nor sweep progress re-render App!
+  // Realtime Engine: Single-Tab Lock + Sweep Worker + WS + Visibility Auto-Pause
+  // NEVER subscribes to `liveMidsStore` or `sweepProgressStore` so App stays isolated.
   const realtime = useRealtimeEngine({
     wallets,
     activeAddress: activeWalletAddressForEngine,
@@ -400,7 +253,6 @@ export function App() {
     onLeaderChange: handleLeaderChange,
   });
 
-  // Debounce Overview Unified Feed reloads (2,000ms) across BOTH snapshot batches & cross-tab CACHE_UPDATED events
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setFeedRefreshSignal((n) => n + 1);
@@ -408,30 +260,27 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [liveSnapshots, realtime.cacheSyncTick]);
 
+  const dataHookTab: DetailTabId = activePanelTab === 'activity' ? 'perp' : activePanelTab;
+  const wallet = useSingleWalletData(
+    activeWalletAddressForEngine,
+    dataHookTab,
+    realtime.isLeader,
+  );
+
   const handleChangeSweepIntervalMode = useCallback(
-    (mode: SweepIntervalMode) => {
-      setUiPrefs({ sweepIntervalMode: mode });
-    },
+    (mode: SweepIntervalMode) => setUiPrefs({ sweepIntervalMode: mode }),
     [setUiPrefs],
   );
 
-  const handleToggleCollapseSidebar = useCallback(() => {
-    setUiPrefs({ sidebarCollapsed: !useWatchlistStore.getState().uiPrefs.sidebarCollapsed });
-  }, [setUiPrefs]);
-
-  const handleChangeSidebarFilter = useCallback(
+  const handleChangeWatchlistFilter = useCallback(
     (filter: WatchlistFilterMode) => {
-      setUiPrefs({
-        sidebarFilter: filter === 'PERP_ACTIVE' ? 'PERP' : filter,
-      });
+      setUiPrefs({ sidebarFilter: filter === 'PERP_ACTIVE' ? 'PERP' : filter });
     },
     [setUiPrefs],
   );
 
-  const handleChangeSidebarSort = useCallback(
-    (sortBy: WatchlistSortMode) => {
-      setUiPrefs({ sortBy });
-    },
+  const handleChangeWatchlistSort = useCallback(
+    (sortBy: WatchlistSortMode) => setUiPrefs({ sortBy }),
     [setUiPrefs],
   );
 
@@ -449,25 +298,55 @@ export function App() {
   const handleCloseEditModal = useCallback(() => setEditingWallet(null), []);
   const handleOpenBackupModal = useCallback(() => setIsBackupModalOpen(true), []);
   const handleCloseBackupModal = useCallback(() => setIsBackupModalOpen(false), []);
+  const handleOpenMobileDrawer = useCallback(() => setIsMobileDrawerOpen(true), []);
+  const handleCloseMobileDrawer = useCallback(() => setIsMobileDrawerOpen(false), []);
 
-  // Only load heavy single-wallet Lane 3 detail when viewing Wallet Detail (saves quota on Overview!)
-  const wallet = useSingleWalletData(
-    activeWalletAddressForEngine,
-    activeTab,
-    realtime.isLeader,
+  const handleSelectTopSection = useCallback(
+    (section: TopNavSection) => {
+      if (section === 'wallet') {
+        if (!effectiveAddress) return;
+        setActiveView('wallet');
+        setTopNavSection('wallet');
+        return;
+      }
+
+      setActiveView('overview');
+      setTopNavSection(section);
+      setPendingScrollToTransfers(false);
+
+      if (section === 'activity') {
+        setOverviewBottomTab('feed');
+        window.setTimeout(() => {
+          document
+            .getElementById('overview-main-panel')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      } else if (section === 'risk') {
+        setOverviewBottomTab('risk');
+        window.setTimeout(() => {
+          document
+            .getElementById('overview-main-panel')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [effectiveAddress],
   );
 
-  const handleSelectOverview = useCallback(() => {
-    setActiveView('overview');
-    setPendingScrollToTransfers(false);
+  const handleChangeOverviewBottomTab = useCallback((tab: OverviewBottomTab) => {
+    setOverviewBottomTab(tab);
+    setTopNavSection(tab === 'risk' ? 'risk' : tab === 'feed' ? 'overview' : 'overview');
   }, []);
 
   const handleSelectAddress = useCallback(
     (address: string) => {
       selectAddress(address);
-      setActiveTab('perp');
+      setActivePanelTab('perp');
       setPendingScrollToTransfers(false);
       setActiveView('wallet');
+      setTopNavSection('wallet');
     },
     [selectAddress],
   );
@@ -475,14 +354,14 @@ export function App() {
   const handleNavigateFromOverview = useCallback(
     (target: OverviewNavigateTarget) => {
       selectAddress(target.address);
-      setActiveTab(target.tab ?? 'perp');
+      setActivePanelTab(target.scrollToTransfers ? 'activity' : (target.tab ?? 'perp'));
       setPendingScrollToTransfers(Boolean(target.scrollToTransfers));
       setActiveView('wallet');
+      setTopNavSection('wallet');
     },
     [selectAddress],
   );
 
-  // Scroll smoothly to Transfers panel when user clicks a Transfer row in Overview Unified Feed
   useEffect(() => {
     if (
       activeView !== 'wallet' ||
@@ -500,11 +379,8 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [activeView, pendingScrollToTransfers, wallet.isLoading, wallet.equity]);
 
-  // Memoized stable callbacks for React.memo(PnlChart)
   const handleChangePortfolioPeriod = useCallback(
-    (period: PortfolioPeriodKey) => {
-      setUiPrefs({ portfolioPeriod: period });
-    },
+    (period: PortfolioPeriodKey) => setUiPrefs({ portfolioPeriod: period }),
     [setUiPrefs],
   );
 
@@ -519,10 +395,11 @@ export function App() {
 
       if (existing) {
         selectAddress(normalized);
-        setActiveTab('perp');
+        setActivePanelTab('perp');
         setActiveView('wallet');
+        setTopNavSection('wallet');
         pushToast({
-          tone: 'lime',
+          tone: 'brand',
           title: 'Membuka wallet dari watchlist',
           description: `${existing.label} (${shortenAddress(normalized)})`,
         });
@@ -540,8 +417,9 @@ export function App() {
       );
 
       selectAddress(normalized);
-      setActiveTab('perp');
+      setActivePanelTab('perp');
       setActiveView('wallet');
+      setTopNavSection('wallet');
 
       if (added.length > 0) {
         realtime.syncWalletsNow(added.map((w) => w.address));
@@ -559,11 +437,11 @@ export function App() {
     async (entries: ReadonlyArray<{ address: string; label?: string }>) => {
       const { added } = await addWallets(entries, trackerDb);
       if (added.length > 0) {
-        // Immediately trigger priority Worker sync for newly added wallet(s)
         realtime.syncWalletsNow(added.map((w) => w.address));
         selectAddress(added[0]!.address);
-        setActiveTab('perp');
+        setActivePanelTab('perp');
         setActiveView('wallet');
+        setTopNavSection('wallet');
         pushToast({
           tone: 'success',
           title: `${added.length} wallet ditambahkan ke watchlist`,
@@ -596,7 +474,7 @@ export function App() {
     ) => {
       await updateWallet(address, patch, trackerDb);
       pushToast({
-        tone: 'lime',
+        tone: 'brand',
         title: 'Perubahan wallet disimpan',
         description: `${patch.label} (${shortenAddress(address)})`,
       });
@@ -623,9 +501,7 @@ export function App() {
     async (rawJson: string, mode: WatchlistImportMode) => {
       const res = await importJson(rawJson, mode, trackerDb);
       if (res.ok) {
-        if (mode === 'replace' && res.totalCount > 0) {
-          realtime.refreshAll();
-        } else if (res.addedCount > 0) {
+        if ((mode === 'replace' && res.totalCount > 0) || res.addedCount > 0) {
           realtime.refreshAll();
         }
         pushToast({
@@ -659,7 +535,7 @@ export function App() {
   const handleTakeOverLeadership = useCallback(() => {
     realtime.takeOverLeadership();
     pushToast({
-      tone: 'lime',
+      tone: 'brand',
       title: 'Kepemimpinan tab diambil alih',
       description: 'Tab ini kini aktif menjalankan WebSocket & Rate-Limit Queue (1.100 w/mnt).',
     });
@@ -699,245 +575,268 @@ export function App() {
     [wallet.ensureTabLoaded],
   );
 
+  const handleRailRefresh = useCallback(() => {
+    if (activeView === 'wallet' && effectiveAddress) {
+      wallet.refresh();
+    } else {
+      realtime.refreshAll();
+    }
+  }, [activeView, effectiveAddress, wallet.refresh, realtime.refreshAll]);
+
   const walletLabel =
     activeWalletRecord?.label ??
     (effectiveAddress ? `Wallet ${shortenAddress(effectiveAddress)}` : 'Watchlist');
 
+  const activeSnap = effectiveAddress
+    ? snapshotsByAddress.get(effectiveAddress.toLowerCase()) ?? null
+    : null;
+  const activeWalletEquityUsd =
+    wallet.equity?.accountValueUsd ?? activeSnap?.accountValueUsd ?? null;
+  const activeWalletModeLabel = wallet.mode ?? activeSnap?.mode ?? null;
+  const activeWalletIncomplete =
+    (wallet.equity?.balanceStatus ?? activeSnap?.balanceStatus) === 'belum lengkap';
+
+  const isPositionsProvisional =
+    wallets.length > 0 && overviewSnapshotSummary.positionsSyncedCount < wallets.length;
+
   return (
-    <div className="min-h-screen bg-[#07080A] text-[#F5F7FA] flex">
-      {/* Multi-Wallet Watchlist Sidebar (280px ↔ Collapsed 64px) with permanent Overview item */}
-      <WatchlistSidebar
-        activeView={activeView}
+    <div className="min-h-screen bg-canvas text-text-primary flex flex-col overflow-x-clip">
+      {/* Full-Width 56px Top Navigation Bar (NO left sidebar) */}
+      <AppTopBar
+        activeSection={topNavSection}
         wallets={wallets}
         snapshotsByAddress={snapshotsByAddress}
         selectedAddress={effectiveAddress}
         highLiqRiskCount={overviewSnapshotSummary.highLiqRiskPositionCount}
-        collapsed={uiPrefs.sidebarCollapsed}
-        filter={uiPrefs.sidebarFilter as WatchlistFilterMode}
-        sortBy={uiPrefs.sortBy as WatchlistSortMode}
+        totalWallets={wallets.length}
+        mmWalletCount={overviewSnapshotSummary.mmWalletCount}
+        nonMmWalletCount={overviewSnapshotSummary.nonMmWalletCount}
+        positionsSyncedCount={overviewSnapshotSummary.positionsSyncedCount}
+        nonMmFillsSyncedCount={overviewSnapshotSummary.nonMmFillsSyncedCount}
+        ledgerSyncedCount={overviewSnapshotSummary.ledgerSyncedCount}
+        isLeader={realtime.isLeader}
+        wsStatus={realtime.wsStatus}
+        sweepIntervalMode={sweepIntervalMode}
         hideBalances={uiPrefs.hideBalances}
-        onSelectOverview={handleSelectOverview}
-        onToggleCollapse={handleToggleCollapseSidebar}
+        onSelectSection={handleSelectTopSection}
         onSelectAddress={handleSelectAddress}
-        onChangeFilter={handleChangeSidebarFilter}
-        onChangeSort={handleChangeSidebarSort}
+        onOpenMobileWatchlist={handleOpenMobileDrawer}
         onOpenAddModal={handleOpenAddModal}
-        onOpenEditModal={handleOpenEditModal}
-        onOpenBackupModal={handleOpenBackupModal}
-        onLoadSeedWallets={handleLoadSeedWalletsClick}
+        onToggleHideBalances={handleToggleHideBalances}
+        onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
+        onRefreshAll={realtime.refreshAll}
+        onCancelSweep={realtime.stopRefreshAll}
+        onTakeOverLeadership={handleTakeOverLeadership}
       />
 
-      {/* Main Content Area (1160px optimal on 1440px viewport) */}
-      <main className="flex-1 min-w-0 px-7 py-5">
-        <div className="max-w-[1160px] mx-auto space-y-5">
-          {/* Single-Tab Lock Passive Mode Banner — shown ONLY once roleResolved && role === 'passive' */}
-          {realtime.isPassive ? (
-            <PassiveModeBanner onTakeOver={handleTakeOverLeadership} />
-          ) : null}
+      {/* Single-Tab Lock Passive Mode Banner */}
+      {realtime.isPassive ? (
+        <PassiveModeBanner onTakeOver={handleTakeOverLeadership} />
+      ) : null}
 
+      {/* Welded 2-Column Asymmetric Bento Grid (Desktop: ~72% Left | ~28% Docked Right Rail) */}
+      <div className="flex-1 w-full max-w-[1600px] mx-auto lg:border-x border-white/[0.08] grid grid-cols-1 lg:grid-cols-[minmax(0,72fr)_minmax(310px,28fr)] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08]">
+        {/* LEFT COLUMN (~72%) — Unified 3-Row Bento Workspace */}
+        <main className="bg-surface-panel min-w-0 flex flex-col">
           {activeView === 'overview' ? (
             <OverviewPage
               wallets={wallets}
               snapshots={liveSnapshots}
               spotLookup={cachedSpotLookup}
-              sweepIntervalMode={sweepIntervalMode}
-              isLeader={realtime.isLeader}
-              wsStatus={realtime.wsStatus}
               hideBalances={uiPrefs.hideBalances}
               feedRefreshSignal={feedRefreshSignal}
               excludeMarketMakers={excludeMarketMakers}
+              activeBottomTab={overviewBottomTab}
+              onChangeBottomTab={handleChangeOverviewBottomTab}
               onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
-              onToggleHideBalances={handleToggleHideBalances}
-              onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
-              onRefreshAll={realtime.refreshAll}
-              onCancelSweep={realtime.stopRefreshAll}
               onNavigateToWallet={handleNavigateFromOverview}
               onOpenAddModal={handleOpenAddModal}
               onLoadSeedWallets={handleLoadSeedWalletsClick}
             />
+          ) : !effectiveAddress ? (
+            <div className="px-6 py-20 text-center space-y-4">
+              <div className="w-11 h-11 rounded-[8px] bg-surface-elevated border border-border-default mx-auto flex items-center justify-center text-text-muted">
+                <Inbox className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="text-[17px] font-semibold text-text-primary">
+                  Belum Ada Wallet di Watchlist
+                </h1>
+                <p className="text-[12.5px] text-text-secondary max-w-[440px] mx-auto">
+                  Tempel satu atau banyak alamat 0x... melalui Smart Paste, atau muat 22 alamat
+                  uji nyata Hyperliquid untuk mulai memantau.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                <Button variant="primary" size="md" onClick={handleOpenAddModal}>
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Wallet (Smart Paste)</span>
+                </Button>
+                <Button variant="secondary" size="md" onClick={handleLoadSeedWalletsClick}>
+                  <span>Muat Contoh Wallet Uji (22)</span>
+                </Button>
+              </div>
+            </div>
           ) : (
-            <>
-              {/* Isolated leaf strip reading `sweepProgressStore` directly (0 App re-renders!) */}
-              <CompactSweepStrip
-                totalWallets={wallets.length}
-                mmWalletCount={overviewSnapshotSummary.mmWalletCount}
-                nonMmWalletCount={overviewSnapshotSummary.nonMmWalletCount}
-                positionsSyncedCount={overviewSnapshotSummary.positionsSyncedCount}
-                nonMmFillsSyncedCount={overviewSnapshotSummary.nonMmFillsSyncedCount}
-                ledgerSyncedCount={overviewSnapshotSummary.ledgerSyncedCount}
-                isLeader={realtime.isLeader}
-                sweepIntervalMode={sweepIntervalMode}
-                onSelectOverview={handleSelectOverview}
-                onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
-                onRefreshAll={realtime.refreshAll}
-                onCancelSweep={realtime.stopRefreshAll}
-              />
+            <div className="flex flex-col divide-y divide-white/[0.08] min-w-0">
+              {wallet.error ? (
+                <FriendlyErrorBanner message={wallet.error} onRetry={wallet.refresh} />
+              ) : null}
 
-              {!effectiveAddress ? (
-                <section className="rounded-[16px] bg-[#0E1116] border border-white/[0.07] px-8 py-16 text-center space-y-4">
-                  <div className="w-11 h-11 rounded-full bg-[#161B22] border border-white/[0.07] mx-auto flex items-center justify-center text-[18px] text-[#6E7785]">
-                    ∅
-                  </div>
-                  <div className="space-y-1.5">
-                    <h1 className="text-[16px] font-semibold text-[#F5F7FA]">
-                      Belum Ada Wallet di Watchlist
-                    </h1>
-                    <p className="text-[12.5px] text-[#6E7785] max-w-[440px] mx-auto">
-                      Tempel satu atau banyak alamat 0x... melalui Smart Paste, atau muat 22
-                      alamat uji nyata Hyperliquid untuk mulai memantau.
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-center gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setIsAddModalOpen(true)}
-                      className="h-[36px] px-4 rounded-[9px] bg-[#161B22] hover:bg-[#1E2530] border border-white/[0.09] inline-flex items-center gap-2 text-[12.5px] font-semibold text-[#F5F7FA] transition-colors cursor-pointer"
-                    >
-                      <span className="text-[#D4F63D] font-bold text-[15px]">+</span>
-                      <span>Tambah Wallet (Smart Paste)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleLoadSeedWallets()}
-                      className="h-[36px] px-4 rounded-[9px] hover:bg-white/[0.04] text-[12.5px] font-medium text-[#8B94A3] hover:text-[#F5F7FA] transition-colors cursor-pointer"
-                    >
-                      Muat Contoh Wallet Uji (22)
-                    </button>
-                  </div>
-                </section>
-              ) : (
+              {wallet.borrowLendError && !wallet.error ? (
+                <div className="bg-[#17130C] px-5 py-3 text-[12px] text-[#FDE68A]">
+                  Status saldo masih ditandai <strong>belum lengkap</strong> karena{' '}
+                  <code className="num-mono">borrowLendUserState</code> gagal dimuat:{' '}
+                  {wallet.borrowLendError}
+                </div>
+              ) : null}
+
+              {wallet.fillsPagination ? (
+                <FillsCapWarningBanner pagination={wallet.fillsPagination} />
+              ) : null}
+
+              {wallet.isLoading ? (
+                <WalletLoadingSkeleton />
+              ) : wallet.equity ? (
                 <>
-                  <WalletHeader
-                    address={wallet.address}
-                    label={walletLabel}
-                    note={activeWalletRecord?.note}
-                    pinned={Boolean(activeWalletRecord?.pinned)}
-                    mode={wallet.mode}
-                    activeHip3Dexs={wallet.activeHip3Dexs}
-                    subAccountCount={subAccountCount}
-                    positionCount={wallet.positions.length}
-                    isLeader={realtime.isLeader}
-                    wsStatus={realtime.wsStatus}
-                    isLoading={wallet.isLoading}
-                    isRefreshing={wallet.isRefreshing}
-                    isFromCache={wallet.isFromCache}
-                    hasError={Boolean(wallet.error)}
-                    lastUpdatedAt={wallet.lastUpdatedAt}
+                  {/* ROW 1: 4-Column Welded Ticker Strip */}
+                  <KpiStrip
+                    equity={wallet.equity}
+                    positions={wallet.positions}
+                    totalPerpUPnlUsd={wallet.totalPerpUPnlUsd}
+                    mainPerpUPnlUsd={wallet.mainPerpUPnlUsd}
+                    hip3PerpUPnlUsd={wallet.hip3PerpUPnlUsd}
+                    realizedScope={realizedScope}
+                    onChangeRealizedScope={setRealizedScope}
+                    realizedPnlAll={wallet.realizedPnlAll}
+                    realizedPnlPerp={wallet.realizedPnlPerp}
+                    portfolioPeriod={portfolioPeriod}
+                    onChangePortfolioPeriod={handleChangePortfolioPeriod}
+                    portfolioSummary={activePortfolioSummary}
+                    isBorrowLendLoading={wallet.isBorrowLendLoading}
                     hideBalances={uiPrefs.hideBalances}
-                    onToggleHideBalances={() =>
-                      setUiPrefs({ hideBalances: !uiPrefs.hideBalances })
-                    }
-                    onTogglePin={() => {
-                      if (activeWalletRecord) {
-                        void handleTogglePinWithLimitHint(activeWalletRecord);
-                      }
-                    }}
-                    onOpenEdit={() => {
-                      if (activeWalletRecord) {
-                        setEditingWallet(activeWalletRecord);
-                      }
-                    }}
-                    onRefresh={wallet.refresh}
                   />
 
-                  {wallet.error ? (
-                    <FriendlyErrorBanner message={wallet.error} onRetry={wallet.refresh} />
+                  {/* ROW 2: Asymmetric Split 35% (Identitas & Alokasi) : 65% (Grafik PnL Kumulatif) */}
+                  <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,35fr)_minmax(0,65fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.08]">
+                    <WalletHeader
+                      address={wallet.address}
+                      label={walletLabel}
+                      note={activeWalletRecord?.note}
+                      tags={activeWalletRecord?.tags}
+                      pinned={Boolean(activeWalletRecord?.pinned)}
+                      mode={wallet.mode}
+                      activeHip3Dexs={wallet.activeHip3Dexs}
+                      subAccountCount={subAccountCount}
+                      positionCount={wallet.positions.length}
+                      equity={wallet.equity}
+                      isLeader={realtime.isLeader}
+                      wsStatus={realtime.wsStatus}
+                      isLoading={wallet.isLoading}
+                      isRefreshing={wallet.isRefreshing}
+                      isFromCache={wallet.isFromCache}
+                      hasError={Boolean(wallet.error)}
+                      lastUpdatedAt={wallet.lastUpdatedAt}
+                      hideBalances={uiPrefs.hideBalances}
+                      onTogglePin={() => {
+                        if (activeWalletRecord) {
+                          void handleTogglePinWithLimitHint(activeWalletRecord);
+                        }
+                      }}
+                      onOpenEdit={() => {
+                        if (activeWalletRecord) {
+                          setEditingWallet(activeWalletRecord);
+                        }
+                      }}
+                      onRefresh={wallet.refresh}
+                    />
+
+                    {/* Strictly React.memo isolated from live allMids ticks */}
+                    <PnlChart
+                      windowData={activePortfolioWindow}
+                      period={portfolioPeriod}
+                      scope={portfolioScope}
+                      hideBalances={uiPrefs.hideBalances}
+                      onChangePeriod={handleChangePortfolioPeriod}
+                      onChangeScope={handleChangePortfolioScope}
+                    />
+                  </div>
+
+                  {wallet.isWalletIdle ? (
+                    <WalletIdleEmptyState
+                      label={walletLabel}
+                      address={wallet.address}
+                      accountValueUsd={wallet.equity.accountValueUsd}
+                      hideBalances={uiPrefs.hideBalances}
+                    />
                   ) : null}
 
-                  {wallet.borrowLendError && !wallet.error ? (
-                    <div className="rounded-[12px] bg-[#14130D] border border-[#EAB308]/20 px-4 py-3 text-[12px] text-[#FEF08A]">
-                      Status saldo masih ditandai <strong>belum lengkap</strong> karena{' '}
-                      <code>borrowLendUserState</code> gagal dimuat: {wallet.borrowLendError}
-                    </div>
-                  ) : null}
-
-                  {wallet.isLoading ? (
-                    <WalletLoadingSkeleton />
-                  ) : wallet.equity ? (
-                    <>
-                      <KpiStrip
-                        equity={wallet.equity}
-                        positions={wallet.positions}
-                        totalPerpUPnlUsd={wallet.totalPerpUPnlUsd}
-                        mainPerpUPnlUsd={wallet.mainPerpUPnlUsd}
-                        hip3PerpUPnlUsd={wallet.hip3PerpUPnlUsd}
-                        realizedScope={realizedScope}
-                        onChangeRealizedScope={setRealizedScope}
-                        realizedPnlAll={wallet.realizedPnlAll}
-                        realizedPnlPerp={wallet.realizedPnlPerp}
-                        portfolioPeriod={portfolioPeriod}
-                        onChangePortfolioPeriod={handleChangePortfolioPeriod}
-                        portfolioSummary={activePortfolioSummary}
-                        isBorrowLendLoading={wallet.isBorrowLendLoading}
-                        hideBalances={uiPrefs.hideBalances}
-                      />
-
-                      {wallet.fillsPagination ? (
-                        <FillsCapWarningBanner pagination={wallet.fillsPagination} />
-                      ) : null}
-
-                      {/* Strictly React.memo isolated from allMids ticks */}
-                      <PnlChart
-                        windowData={activePortfolioWindow}
-                        period={portfolioPeriod}
-                        scope={portfolioScope}
-                        hideBalances={uiPrefs.hideBalances}
-                        onChangePeriod={handleChangePortfolioPeriod}
-                        onChangeScope={handleChangePortfolioScope}
-                      />
-
-                      {wallet.isWalletIdle ? (
-                        <WalletIdleEmptyState
-                          label={walletLabel}
-                          address={wallet.address}
-                          accountValueUsd={wallet.equity.accountValueUsd}
-                          hideBalances={uiPrefs.hideBalances}
-                        />
-                      ) : null}
-
-                      <WalletDetailTabs
-                        activeTab={activeTab}
-                        onChangeTab={setActiveTab}
-                        positions={wallet.positions}
-                        positionOpenMap={wallet.positionOpenMap}
-                        isOpenTimesLoading={wallet.isOpenTimesLoading}
-                        spotSummary={wallet.equity.spotSummary}
-                        spotLookup={wallet.spotLookup}
-                        allMids={wallet.allMids}
-                        openOrdersTab={wallet.openOrdersTab}
-                        subAccountsTab={wallet.subAccountsTab}
-                        hideBalances={uiPrefs.hideBalances}
-                        onMonitorSubAccount={handleMonitorSubAccount}
-                        onRetryTab={handleRetryDetailTab}
-                      />
-
-                      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.58fr)_minmax(0,1fr)] gap-5 items-start">
-                        <TodayFillsPanel
-                          walletAddress={wallet.address}
-                          todayFills={wallet.todayFills}
-                          spotLookup={wallet.spotLookup}
-                          allMids={wallet.allMids}
-                          startOfTodayWibMs={wallet.startOfTodayWibMs}
-                          netSpotFlow={wallet.netSpotFlow}
-                          hideBalances={uiPrefs.hideBalances}
-                        />
-                        <div id="today-transfers-panel" className="scroll-mt-6">
-                          <TodayTransfersPanel
-                            transfers={wallet.todayTransfers}
-                            hideBalances={uiPrefs.hideBalances}
-                            onMonitorAddress={(addr) => void handleMonitorAddress(addr)}
-                          />
-                        </div>
-                      </div>
-                    </>
-                  ) : null}
+                  {/* ROW 3: Full-Width Consolidated Tabbed Table Panel */}
+                  <WalletDetailTabs
+                    walletAddress={wallet.address}
+                    activeTab={activePanelTab}
+                    onChangeTab={setActivePanelTab}
+                    positions={wallet.positions}
+                    positionOpenMap={wallet.positionOpenMap}
+                    isOpenTimesLoading={wallet.isOpenTimesLoading}
+                    spotSummary={wallet.equity.spotSummary}
+                    spotLookup={wallet.spotLookup}
+                    allMids={wallet.allMids}
+                    openOrdersTab={wallet.openOrdersTab}
+                    subAccountsTab={wallet.subAccountsTab}
+                    todayFills={wallet.todayFills}
+                    startOfTodayWibMs={wallet.startOfTodayWibMs}
+                    netSpotFlow={wallet.netSpotFlow}
+                    todayTransfers={wallet.todayTransfers}
+                    hideBalances={uiPrefs.hideBalances}
+                    onMonitorSubAccount={handleMonitorSubAccount}
+                    onMonitorAddress={(addr) => void handleMonitorAddress(addr)}
+                    onRetryTab={handleRetryDetailTab}
+                  />
                 </>
-              )}
-            </>
+              ) : null}
+            </div>
           )}
-        </div>
-      </main>
+        </main>
 
+        {/* RIGHT COLUMN (~28%) — Docked Right Rail (Hero Equity + 2×2 Actions + Watchlist + Prioritas) */}
+        <WatchlistRightRail
+          activeView={activeView}
+          wallets={wallets}
+          snapshots={liveSnapshots}
+          snapshotsByAddress={snapshotsByAddress}
+          selectedAddress={effectiveAddress}
+          activeWalletRecord={activeWalletRecord}
+          activeWalletEquityUsd={activeWalletEquityUsd}
+          activeWalletModeLabel={activeWalletModeLabel}
+          activeWalletUpdatedAt={wallet.lastUpdatedAt}
+          activeWalletIncomplete={activeWalletIncomplete}
+          totalEquityUsd={overviewSnapshotSummary.totalEquityUsd}
+          positionsSyncedCount={overviewSnapshotSummary.positionsSyncedCount}
+          mmWalletCount={overviewSnapshotSummary.mmWalletCount}
+          incompleteBalanceCount={overviewSnapshotSummary.incompleteBalanceCount}
+          isPositionsProvisional={isPositionsProvisional}
+          excludeMarketMakers={excludeMarketMakers}
+          isLeader={realtime.isLeader}
+          hideBalances={uiPrefs.hideBalances}
+          filter={uiPrefs.sidebarFilter as WatchlistFilterMode}
+          sortBy={uiPrefs.sortBy as WatchlistSortMode}
+          mobileDrawerOpen={isMobileDrawerOpen}
+          onCloseMobileDrawer={handleCloseMobileDrawer}
+          onSelectAddress={handleSelectAddress}
+          onSelectPriorityPosition={handleSelectAddress}
+          onChangeFilter={handleChangeWatchlistFilter}
+          onChangeSort={handleChangeWatchlistSort}
+          onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
+          onOpenAddModal={handleOpenAddModal}
+          onOpenEditModal={handleOpenEditModal}
+          onOpenBackupModal={handleOpenBackupModal}
+          onRefreshPrimary={handleRailRefresh}
+          onLoadSeedWallets={handleLoadSeedWalletsClick}
+        />
+      </div>
+
+      {/* Matte Obsidian Modals */}
       <AddWalletSmartPasteModal
         open={isAddModalOpen}
         existingAddresses={existingAddresses}

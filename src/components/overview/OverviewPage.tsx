@@ -1,24 +1,34 @@
-import { memo, useCallback, useState } from 'react';
-import type { SpotMetaLookup, UnifiedActivityItem } from '../../domain';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { Activity, ChevronRight, Inbox, Plus } from 'lucide-react';
+import {
+  collectSpotTokenMidKeys,
+  computeCoinConsensus,
+  computeOverviewKpis,
+  type SpotMetaLookup,
+  type UnifiedActivityItem,
+} from '../../domain';
 import type {
   TrackerDatabase,
   WalletSnapshotRecord,
   WatchlistWalletRecord,
 } from '../../db/trackerDb';
-import type {
-  BackgroundSyncProgress,
-  SweepIntervalMode,
-} from '../../services/sweepEngine';
-import type { WsConnectionStatus } from '../../services/wsManager';
 import type { DetailTabId } from '../../hooks/useSingleWalletData';
+import type { BackgroundSyncProgress } from '../../services/sweepEngine';
+import { useLiveMidsForCoins } from '../../store/liveMidsStore';
+import { useSweepProgress } from '../../store/sweepProgressStore';
+import { formatCompactUsd } from '../../utils/format';
+import { Button, SearchInput, StatusBadge } from '../ui/Primitives';
 import {
   CoinConsensusDrawer,
   type ConsensusDrawerTarget,
 } from './CoinConsensusDrawer';
-import { OverviewCoinConsensus } from './OverviewCoinConsensus';
-import { OverviewKpiStrip } from './OverviewKpiStrip';
+import { OverviewExposurePanel } from './OverviewExposurePanel';
 import { OverviewLiqRiskTable } from './OverviewLiqRiskTable';
+import { OverviewMarketConsensus } from './OverviewMarketConsensus';
+import { OverviewTickerStrip } from './OverviewTickerStrip';
 import { OverviewUnifiedFeed } from './OverviewUnifiedFeed';
+
+export type OverviewBottomTab = 'feed' | 'risk' | 'consensus';
 
 export interface OverviewNavigateTarget {
   address: string;
@@ -30,20 +40,13 @@ interface OverviewPageProps {
   wallets: readonly WatchlistWalletRecord[];
   snapshots: readonly WalletSnapshotRecord[];
   spotLookup: SpotMetaLookup | null;
-  /** Optional override (primarily for tests); omitted in live app so OverviewKpiStrip reads `sweepProgressStore`. */
   sweepProgress?: BackgroundSyncProgress;
-  sweepIntervalMode?: SweepIntervalMode;
-  isLeader: boolean;
-  wsStatus: WsConnectionStatus;
   hideBalances: boolean;
   feedRefreshSignal: number;
-  /** Optional controlled state so Sidebar high-liq indicator stays 1:1 synced with Overview. */
-  excludeMarketMakers?: boolean;
-  onToggleExcludeMarketMakers?: () => void;
-  onToggleHideBalances: () => void;
-  onChangeSweepIntervalMode?: (mode: SweepIntervalMode) => void;
-  onRefreshAll: () => void;
-  onCancelSweep: () => void;
+  excludeMarketMakers: boolean;
+  activeBottomTab: OverviewBottomTab;
+  onChangeBottomTab: (tab: OverviewBottomTab) => void;
+  onToggleExcludeMarketMakers: () => void;
   onNavigateToWallet: (target: OverviewNavigateTarget) => void;
   onOpenAddModal: () => void;
   onLoadSeedWallets: () => void;
@@ -51,50 +54,101 @@ interface OverviewPageProps {
 }
 
 /**
- * Default landing page (`Overview` v1 — 100% Dark Mode Nixtio aesthetic):
- * 1. Combined KPI Strip + Moved Watchlist Aggregation Bar
- * 2. Coin Consensus (Perp & Spot Non-Stablecoin) with `Kecualikan Market Maker (MM)`
- * 3. Cross-Wallet Liquidation Risk Table (`High < 5%`, optional `Med 5%–10%`)
- * 4. Single Unified Activity Feed Today (WIB) with type/min-notional/MM filters & pagination
+ * Unified 3-Row Overview Left Column (`~72%` desktop width) inside welded Bento Grid:
+ * - Row 1: 4-Col Ticker Strip (`Perp Long | Perp Short | Net Spot Flow | Realized PnL`)
+ * - Row 2: 35% : 65% Asymmetric Split (`Konsensus Market` | `Eksposur & Sentimen Watchlist`)
+ * - Row 3: Full-Width Main Tabbed Table (`Feed Aktivitas | Risiko Likuidasi | Semua Konsensus`)
+ * Subscribes granularly via `useLiveMidsForCoins(..., 1_000)` ONLY to coins actually held.
  */
 export const OverviewPage = memo(function OverviewPage({
   wallets,
   snapshots,
   spotLookup,
-  sweepProgress,
-  sweepIntervalMode = '2m',
-  isLeader,
-  wsStatus,
+  sweepProgress: sweepProgressProp,
   hideBalances,
   feedRefreshSignal,
-  excludeMarketMakers: controlledExcludeMM,
-  onToggleExcludeMarketMakers: controlledToggleMM,
-  onToggleHideBalances,
-  onChangeSweepIntervalMode,
-  onRefreshAll,
-  onCancelSweep,
+  excludeMarketMakers,
+  activeBottomTab,
+  onChangeBottomTab,
+  onToggleExcludeMarketMakers,
   onNavigateToWallet,
   onOpenAddModal,
   onLoadSeedWallets,
   db,
 }: OverviewPageProps) {
-  // Default `true` so directional sentiment & feed start clean from MM hedging; toggleable with 1 click
-  const [internalExcludeMM, setInternalExcludeMM] = useState(true);
-  const excludeMarketMakers = controlledExcludeMM ?? internalExcludeMM;
   const [drawerTarget, setDrawerTarget] = useState<ConsensusDrawerTarget | null>(null);
+  const [consensusSearch, setConsensusSearch] = useState('');
+  const storeSweepProgress = useSweepProgress();
+  const sweepProgress = sweepProgressProp ?? storeSweepProgress;
 
-  const handleToggleMM = useCallback(() => {
-    if (controlledToggleMM) {
-      controlledToggleMM();
-    } else {
-      setInternalExcludeMM((prev) => !prev);
+  // Watch ONLY coins actually held across watchlist snapshots (throttled 1000ms)
+  const watchedMidKeys = useMemo(() => {
+    const keys = new Set<string>();
+    const spotTokenIndices = new Set<number>();
+    for (const snap of snapshots) {
+      for (const pos of snap.positions) {
+        if (pos.coin) keys.add(pos.coin);
+      }
+      for (const bal of snap.spotBalances) {
+        if (!bal.isStablecoin && bal.tokenIndex > 0 && bal.total > 1e-8) {
+          spotTokenIndices.add(bal.tokenIndex);
+        }
+      }
     }
-  }, [controlledToggleMM]);
+    if (spotLookup && spotTokenIndices.size > 0) {
+      for (const k of collectSpotTokenMidKeys(Array.from(spotTokenIndices), spotLookup)) {
+        keys.add(k);
+      }
+    }
+    return Array.from(keys);
+  }, [snapshots, spotLookup]);
 
-  const handleJumpToLiqRisk = useCallback(() => {
-    const el = document.getElementById('overview-liq-risk');
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, []);
+  const liveMids = useLiveMidsForCoins(watchedMidKeys, 1_000);
+
+  const kpis = useMemo(
+    () =>
+      computeOverviewKpis({
+        wallets,
+        snapshots,
+        excludeMarketMakers,
+        liveMids,
+        spotLookup,
+      }),
+    [wallets, snapshots, excludeMarketMakers, liveMids, spotLookup],
+  );
+
+  const consensus = useMemo(
+    () =>
+      computeCoinConsensus({
+        wallets,
+        snapshots,
+        excludeMarketMakers,
+        liveMids,
+      }),
+    [wallets, snapshots, excludeMarketMakers, liveMids],
+  );
+
+  const totalCount = wallets.length;
+  const nonMmTotal = kpis.nonMmWalletCount;
+  const posSyncedCount = Math.min(
+    totalCount,
+    sweepProgress.running ? sweepProgress.positionsSynced : kpis.positionsSyncedCount,
+  );
+  const fillsNonMmSyncedCount = Math.min(
+    nonMmTotal,
+    sweepProgress.running
+      ? (sweepProgress.nonMmFillsSynced ?? Math.min(nonMmTotal, sweepProgress.fillsSynced))
+      : kpis.nonMmFillsSyncedCount,
+  );
+  const ledgerSyncedCount = Math.min(
+    totalCount,
+    sweepProgress.running ? sweepProgress.ledgerSynced : kpis.ledgerSyncedCount,
+  );
+
+  const isPositionsProvisional =
+    totalCount > 0 && (sweepProgress.running || posSyncedCount < totalCount);
+  const isFillsProvisional =
+    nonMmTotal > 0 && (sweepProgress.running || fillsNonMmSyncedCount < nonMmTotal);
 
   const handleSelectActivity = useCallback(
     (item: UnifiedActivityItem) => {
@@ -121,97 +175,346 @@ export const OverviewPage = memo(function OverviewPage({
     [onNavigateToWallet],
   );
 
+  const filteredConsensusPerp = useMemo(() => {
+    const q = consensusSearch.trim().toLowerCase();
+    if (!q) return consensus.perpCoins;
+    return consensus.perpCoins.filter(
+      (c) =>
+        c.ticker.toLowerCase().includes(q) ||
+        (c.hip3Badge?.toLowerCase().includes(q) ?? false),
+    );
+  }, [consensus.perpCoins, consensusSearch]);
+
+  const filteredConsensusSpot = useMemo(() => {
+    const q = consensusSearch.trim().toLowerCase();
+    if (!q) return consensus.spotTokens;
+    return consensus.spotTokens.filter((s) => s.symbol.toLowerCase().includes(q));
+  }, [consensus.spotTokens, consensusSearch]);
+
   if (wallets.length === 0) {
     return (
-      <section className="rounded-[16px] bg-[#0E1116] border border-white/[0.07] px-8 py-16 text-center space-y-4">
-        <div className="w-11 h-11 rounded-full bg-[#161B22] border border-white/[0.07] mx-auto flex items-center justify-center text-[18px] text-[#6E7785]">
-          ∅
+      <div className="px-6 py-20 text-center space-y-4">
+        <div className="w-11 h-11 rounded-[8px] bg-surface-elevated border border-border-default mx-auto flex items-center justify-center text-text-muted">
+          <Inbox className="w-5 h-5" aria-hidden="true" />
         </div>
         <div className="space-y-1.5">
-          <h1 className="text-[16px] font-semibold text-[#F5F7FA]">
+          <h1 className="text-[17px] font-semibold text-text-primary">
             Belum Ada Wallet di Watchlist
           </h1>
-          <p className="text-[12.5px] text-[#6E7785] max-w-[440px] mx-auto">
-            Tempel satu atau banyak alamat 0x... melalui Smart Paste, atau muat 22 alamat uji
-            nyata Hyperliquid untuk mulai memantau ringkasan Overview.
+          <p className="text-[12.5px] text-text-secondary max-w-[440px] mx-auto">
+            Tempel alamat 0x... melalui Smart Paste, atau muat 22 alamat uji nyata Hyperliquid
+            untuk mulai memantau ringkasan Overview.
           </p>
         </div>
-        <div className="flex items-center justify-center gap-3 pt-1">
-          <button
-            type="button"
-            onClick={onOpenAddModal}
-            className="h-[36px] px-4 rounded-[9px] bg-[#161B22] hover:bg-[#1E2530] border border-white/[0.09] inline-flex items-center gap-2 text-[12.5px] font-semibold text-[#F5F7FA] transition-colors cursor-pointer"
-          >
-            <span className="text-[#D4F63D] font-bold text-[15px]">+</span>
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+          <Button variant="primary" size="md" onClick={onOpenAddModal}>
+            <Plus className="w-4 h-4" />
             <span>Tambah Wallet (Smart Paste)</span>
-          </button>
-          <button
-            type="button"
-            onClick={onLoadSeedWallets}
-            className="h-[36px] px-4 rounded-[9px] hover:bg-white/[0.04] text-[12.5px] font-medium text-[#8B94A3] hover:text-[#F5F7FA] transition-colors cursor-pointer"
-          >
-            Muat Contoh Wallet Uji (22)
-          </button>
+          </Button>
+          <Button variant="secondary" size="md" onClick={onLoadSeedWallets}>
+            <span>Muat Contoh Wallet Uji (22)</span>
+          </Button>
         </div>
-      </section>
+      </div>
     );
   }
 
   return (
-    <div className="space-y-5">
-      {/* Block 1: Combined KPI Strip + Moved Aggregation Bar (Synced with excludeMarketMakers) */}
-      <OverviewKpiStrip
-        wallets={wallets}
-        snapshots={snapshots}
-        spotLookup={spotLookup}
-        sweepProgress={sweepProgress}
-        sweepIntervalMode={sweepIntervalMode}
-        excludeMarketMakers={excludeMarketMakers}
-        isLeader={isLeader}
-        wsStatus={wsStatus}
+    <div className="flex flex-col divide-y divide-white/[0.08] min-w-0">
+      {/* ROW 1: 4-Column Welded Ticker Strip */}
+      <OverviewTickerStrip
+        kpis={kpis}
+        isPositionsProvisional={isPositionsProvisional}
+        isFillsProvisional={isFillsProvisional}
         hideBalances={hideBalances}
-        onToggleHideBalances={onToggleHideBalances}
-        onChangeSweepIntervalMode={onChangeSweepIntervalMode}
-        onRefreshAll={onRefreshAll}
-        onCancelSweep={onCancelSweep}
-        onJumpToLiqRisk={handleJumpToLiqRisk}
       />
 
-      {/* Block 2: Perp & Spot Non-Stablecoin Coin Consensus + Exclude MM Toggle + Interactive Drawer */}
-      <OverviewCoinConsensus
-        wallets={wallets}
-        snapshots={snapshots}
-        excludeMarketMakers={excludeMarketMakers}
-        onToggleExcludeMarketMakers={handleToggleMM}
-        hideBalances={hideBalances}
-        onSelectPerpCoin={(coin) => setDrawerTarget({ kind: 'perp', coin })}
-        onSelectSpotToken={(symbol) => setDrawerTarget({ kind: 'spot', symbol })}
-      />
+      {/* ROW 2: Asymmetric Split 35% : 65% */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,35fr)_minmax(0,65fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.08]">
+        <OverviewMarketConsensus
+          consensus={consensus}
+          hideBalances={hideBalances}
+          onSelectPerpCoin={(coin) => setDrawerTarget({ kind: 'perp', coin })}
+          onSelectSpotToken={(symbol) => setDrawerTarget({ kind: 'spot', symbol })}
+          onViewAllConsensus={() => onChangeBottomTab('consensus')}
+        />
 
-      {/* Block 3: Cross-Wallet Liquidation Risk Table (High < 5%, optional Med 5%–10%) */}
-      <OverviewLiqRiskTable
-        wallets={wallets}
-        snapshots={snapshots}
-        excludeMarketMakers={excludeMarketMakers}
-        hideBalances={hideBalances}
-        onSelectWalletPerp={(address) =>
-          onNavigateToWallet({ address, tab: 'perp' })
-        }
-      />
+        <OverviewExposurePanel
+          kpis={kpis}
+          consensus={consensus}
+          posSyncedCount={posSyncedCount}
+          fillsNonMmSyncedCount={fillsNonMmSyncedCount}
+          ledgerSyncedCount={ledgerSyncedCount}
+          hideBalances={hideBalances}
+          onSelectPerpCoin={(coin) => setDrawerTarget({ kind: 'perp', coin })}
+          onSelectSpotToken={(symbol) => setDrawerTarget({ kind: 'spot', symbol })}
+        />
+      </div>
 
-      {/* Block 4: Unified Activity Feed Today (WIB) */}
-      <OverviewUnifiedFeed
-        wallets={wallets}
-        spotLookup={spotLookup}
-        refreshSignal={feedRefreshSignal}
-        excludeMarketMakers={excludeMarketMakers}
-        onToggleExcludeMarketMakers={handleToggleMM}
-        hideBalances={hideBalances}
-        onSelectActivity={handleSelectActivity}
-        db={db}
-      />
+      {/* ROW 3: Full-Width Main Tabbed Table Panel */}
+      <section
+        id="overview-main-panel"
+        aria-label="Panel Data Utama Overview"
+        className="flex flex-col min-w-0"
+      >
+        {/* Inline Header with Icon + Title + Tabs */}
+        <div className="px-4 sm:px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-8 h-8 rounded-[7px] bg-surface-elevated border border-border-default flex items-center justify-center text-text-secondary shrink-0">
+              <Activity className="w-4 h-4 text-accent-brand" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-[14.5px] font-semibold text-text-primary leading-tight">
+                {activeBottomTab === 'feed'
+                  ? 'Feed Aktivitas Terpadu'
+                  : activeBottomTab === 'risk'
+                    ? 'Risiko Likuidasi Lintas Wallet'
+                    : 'Semua Konsensus Market'}
+              </h2>
+              <p className="text-[11px] text-text-muted truncate">
+                {activeBottomTab === 'feed'
+                  ? 'Transaksi Perp, Spot & Transfer Hari Ini (WIB)'
+                  : activeBottomTab === 'risk'
+                    ? 'Posisi mendekati harga likuidasi (klik untuk detail)'
+                    : `${consensus.perpCoins.length} koin Perp · ${consensus.spotTokens.length} token Spot non-stablecoin`}
+              </p>
+            </div>
+          </div>
 
-      {/* Zero-API Slide-Over Drawer for Perp & Spot Coin Consensus */}
+          <div
+            role="tablist"
+            aria-label="Tab Data Overview"
+            className="flex items-center gap-1 rounded-[7px] bg-surface-input border border-border-default p-0.5 overflow-x-auto max-w-full"
+          >
+            {(
+              [
+                { id: 'feed', label: 'Feed Aktivitas', badge: null },
+                {
+                  id: 'risk',
+                  label: 'Risiko Likuidasi',
+                  badge: kpis.highLiqRiskPositionCount > 0 ? kpis.highLiqRiskPositionCount : null,
+                },
+                { id: 'consensus', label: 'Semua Konsensus', badge: null },
+              ] as const
+            ).map((tab) => {
+              const active = activeBottomTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onChangeBottomTab(tab.id)}
+                  className={`h-[28px] px-2.5 sm:px-3 rounded-[5px] text-[11.5px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-surface-elevated text-text-primary font-semibold border border-border-default'
+                      : 'text-text-muted hover:text-text-primary border border-transparent'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge !== null ? (
+                    <span className="px-1.5 py-0 rounded-full bg-[rgba(229,83,83,0.16)] text-perp-short text-[10px] font-semibold num-mono">
+                      {tab.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Active Tab Body */}
+        {activeBottomTab === 'feed' ? (
+          <OverviewUnifiedFeed
+            wallets={wallets}
+            spotLookup={spotLookup}
+            refreshSignal={feedRefreshSignal}
+            excludeMarketMakers={excludeMarketMakers}
+            onToggleExcludeMarketMakers={onToggleExcludeMarketMakers}
+            hideBalances={hideBalances}
+            onSelectActivity={handleSelectActivity}
+            db={db}
+          />
+        ) : activeBottomTab === 'risk' ? (
+          <OverviewLiqRiskTable
+            wallets={wallets}
+            snapshots={snapshots}
+            excludeMarketMakers={excludeMarketMakers}
+            hideBalances={hideBalances}
+            onSelectWalletPerp={(address) =>
+              onNavigateToWallet({ address, tab: 'perp' })
+            }
+          />
+        ) : (
+          <div aria-label="Semua Konsensus Perp dan Spot">
+            <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5">
+              <SearchInput
+                value={consensusSearch}
+                onValueChange={setConsensusSearch}
+                placeholder="Cari ticker koin atau token..."
+                aria-label="Cari koin konsensus"
+                size="xs"
+                containerClassName="w-full sm:w-[240px]"
+              />
+              <span className="text-[11px] text-text-muted num-mono">
+                {consensus.includedWalletCount} wallet
+                {consensus.excludedMarketMakerCount > 0
+                  ? ` · ${consensus.excludedMarketMakerCount} MM dikecualikan`
+                  : ''}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08]">
+              {/* All Perp Coins */}
+              <div className="min-w-0">
+                <div className="px-4 sm:px-5 py-2 bg-surface-plot/70 border-b border-white/[0.06] flex items-center justify-between text-[10.5px] font-medium text-text-muted">
+                  <span>Perp · Long vs Short ({filteredConsensusPerp.length})</span>
+                  <span>Total Eksposur</span>
+                </div>
+                {filteredConsensusPerp.length === 0 ? (
+                  <div className="py-10 text-center text-[12px] text-text-muted">
+                    Tidak ada koin Perp yang cocok.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/[0.05]">
+                    {filteredConsensusPerp.map((item) => (
+                      <button
+                        key={item.coin}
+                        type="button"
+                        onClick={() => setDrawerTarget({ kind: 'perp', coin: item.coin })}
+                        className="w-full px-4 sm:px-5 py-3 text-left hover:bg-white/[0.025] transition-colors cursor-pointer group flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[13px] font-semibold text-text-primary">
+                              {item.ticker}
+                            </span>
+                            {item.hip3Badge ? (
+                              <span className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(167,139,250,0.13)] text-hip3 text-[9.5px] font-semibold">
+                                {item.hip3Badge}
+                              </span>
+                            ) : null}
+                            <StatusBadge
+                              tone={
+                                item.biasDirection === 'LONG'
+                                  ? 'long'
+                                  : item.biasDirection === 'SHORT'
+                                    ? 'short'
+                                    : 'neutral'
+                              }
+                              className="text-[9.5px] px-1.5 py-0"
+                            >
+                              {item.biasDirection}
+                            </StatusBadge>
+                            <span className="text-[10.5px] text-text-muted num-mono">
+                              {item.longWalletCount}L · {item.shortWalletCount}S
+                            </span>
+                          </div>
+                          <div className="h-[5px] max-w-[200px] rounded-full bg-surface-elevated overflow-hidden flex gap-[1px]">
+                            <div
+                              className="h-full bg-perp-long"
+                              style={{ width: `${item.longPct}%` }}
+                            />
+                            <div
+                              className="h-full bg-perp-short"
+                              style={{ width: `${item.shortPct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 num-mono text-right">
+                          <div>
+                            <div className="text-[13px] font-semibold text-text-primary">
+                              {formatCompactUsd(item.totalExposureUsd, { hideBalances })}
+                            </div>
+                            <div className="text-[10.5px] text-text-muted">
+                              <span className="text-perp-long">{item.longPct.toFixed(0)}%</span>/
+                              <span className="text-perp-short">{item.shortPct.toFixed(0)}%</span>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-3.5 h-3.5 text-text-dim group-hover:text-accent-brand transition-colors" />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* All Spot Non-Stablecoin Tokens */}
+              <div className="min-w-0">
+                <div className="px-4 sm:px-5 py-2 bg-surface-plot/70 border-b border-white/[0.06] flex items-center justify-between text-[10.5px] font-medium text-text-muted">
+                  <span>Spot Non-Stablecoin · WIB ({filteredConsensusSpot.length})</span>
+                  <span>Net Flow</span>
+                </div>
+                {filteredConsensusSpot.length === 0 ? (
+                  <div className="py-10 text-center text-[12px] text-text-muted">
+                    Tidak ada arus Spot non-stablecoin yang cocok hari ini.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/[0.05]">
+                    {filteredConsensusSpot.map((tok) => {
+                      const isAcc = tok.netFlowUsd > 1e-6;
+                      const isDist = tok.netFlowUsd < -1e-6;
+                      return (
+                        <button
+                          key={tok.symbol}
+                          type="button"
+                          onClick={() => setDrawerTarget({ kind: 'spot', symbol: tok.symbol })}
+                          className="w-full px-4 sm:px-5 py-3 text-left hover:bg-white/[0.025] transition-colors cursor-pointer group flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[13px] font-semibold text-text-primary">
+                                {tok.symbol}
+                              </span>
+                              <StatusBadge
+                                tone={isAcc ? 'spotBuy' : isDist ? 'spotSell' : 'neutral'}
+                                className="text-[9.5px] px-1.5 py-0"
+                              >
+                                {isAcc ? '+ Akumulasi' : isDist ? '- Distribusi' : 'Netral'}
+                              </StatusBadge>
+                            </div>
+                            <div className="text-[10.5px] text-text-muted num-mono mt-0.5">
+                              {tok.totalWalletCount} wallet ({tok.buyerWalletCount} beli ·{' '}
+                              {tok.sellerWalletCount} jual)
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0 num-mono text-right">
+                            <div>
+                              <div
+                                className={`text-[13px] font-semibold ${
+                                  isAcc
+                                    ? 'text-spot-buy'
+                                    : isDist
+                                      ? 'text-spot-sell'
+                                      : 'text-text-secondary'
+                                }`}
+                              >
+                                {formatCompactUsd(tok.netFlowUsd, {
+                                  signed: true,
+                                  hideBalances,
+                                })}
+                              </div>
+                              <div className="text-[10.5px] text-text-muted">
+                                B {formatCompactUsd(tok.buyUsd, { hideBalances })} · J{' '}
+                                {formatCompactUsd(tok.sellUsd, { hideBalances })}
+                              </div>
+                            </div>
+                            <ChevronRight className="w-3.5 h-3.5 text-text-dim group-hover:text-accent-brand transition-colors" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Zero-API Slide-Over Drawer for Coin Consensus */}
       <CoinConsensusDrawer
         target={drawerTarget}
         wallets={wallets}

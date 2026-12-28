@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
   DEFAULT_OVERVIEW_FEED_PAGE_SIZE,
@@ -15,11 +15,17 @@ import {
 } from '../../db/trackerDb';
 import { formatCompactUsd, formatPrice, formatUsd, shortenAddress } from '../../utils/format';
 import { formatWibTime } from '../../utils/timeWib';
+import {
+  Button,
+  SearchInput,
+  SegmentedControl,
+  SkeletonBlock,
+  type SegmentedOption,
+} from '../ui/Primitives';
 
 interface OverviewUnifiedFeedProps {
   wallets: readonly WatchlistWalletRecord[];
   spotLookup: SpotMetaLookup | null;
-  /** Bumped subtly (from throttled snapshots) when background sync finishes writing new data. */
   refreshSignal: number;
   excludeMarketMakers: boolean;
   onToggleExcludeMarketMakers: () => void;
@@ -28,62 +34,60 @@ interface OverviewUnifiedFeedProps {
   db?: TrackerDatabase;
 }
 
-const TYPE_TABS: ReadonlyArray<{ id: UnifiedActivityFilterType; label: string }> = [
-  { id: 'ALL', label: 'All' },
-  { id: 'PERP', label: 'Perp' },
-  { id: 'SPOT', label: 'Spot' },
-  { id: 'TRANSFER', label: 'Transfer' },
+const TYPE_OPTIONS: readonly SegmentedOption<UnifiedActivityFilterType>[] = [
+  { value: 'ALL', label: 'Semua' },
+  { value: 'PERP', label: 'Perp' },
+  { value: 'SPOT', label: 'Spot' },
+  { value: 'TRANSFER', label: 'Transfer' },
 ];
 
-const MIN_NOTIONAL_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 10_000, label: '≥ $10K' },
-  { value: 1_000, label: '≥ $1K' },
-  { value: 0, label: '$0' },
+type MinPresetKey = '10000' | '1000' | '0' | 'custom';
+
+const MIN_PRESET_OPTIONS: readonly SegmentedOption<'10000' | '1000' | '0'>[] = [
+  { value: '10000', label: '≥ $10K' },
+  { value: '1000', label: '≥ $1K' },
+  { value: '0', label: '$0' },
 ];
 
 function getActivityBadgeClass(item: UnifiedActivityItem): string {
   if (item.kind === 'TRANSFER') {
     if (item.isSelfTransfer || item.direction === 'INTERNAL') {
-      return 'bg-white/[0.06] text-[#94A3B8]';
+      return 'bg-white/[0.06] text-text-secondary';
     }
     if (item.direction === 'IN') {
-      return 'bg-[rgba(34,197,94,0.12)] text-[#22C55E]';
+      return 'bg-[rgba(46,184,114,0.12)] text-perp-long';
     }
-    return 'bg-[rgba(244,63,94,0.13)] text-[#F43F5E]';
+    return 'bg-[rgba(229,83,83,0.12)] text-perp-short';
   }
 
   if (item.kind === 'OUTCOME') {
-    return 'bg-[rgba(244,114,182,0.13)] text-[#F472B6]';
+    return 'bg-[rgba(244,114,182,0.13)] text-outcome';
   }
   if (item.isFlip) {
-    return 'bg-[rgba(192,132,252,0.13)] text-[#C084FC]';
+    return 'bg-[rgba(192,132,252,0.13)] text-perp-flip';
   }
   if (item.kind === 'SPOT') {
     return item.badge === 'SPOT BUY'
-      ? 'bg-[rgba(34,211,238,0.12)] text-[#22D3EE]'
-      : 'bg-[rgba(251,146,60,0.12)] text-[#FB923C]';
+      ? 'bg-[rgba(56,189,248,0.12)] text-spot-buy'
+      : 'bg-[rgba(229,169,59,0.12)] text-spot-sell';
   }
   if (item.badge.includes('LONG')) {
-    return 'bg-[rgba(34,197,94,0.12)] text-[#22C55E]';
+    return 'bg-[rgba(46,184,114,0.12)] text-perp-long';
   }
   if (item.badge.includes('SHORT')) {
-    return 'bg-[rgba(239,68,68,0.12)] text-[#EF4444]';
+    return 'bg-[rgba(229,83,83,0.12)] text-perp-short';
   }
-  return 'bg-white/[0.07] text-[#E5E7EB]';
+  return 'bg-white/[0.07] text-text-body';
 }
 
-// Lightweight per-db session cache so returning from Detail Wallet -> Overview
-// renders the last feed instantly without flashing a loading skeleton while refreshing.
 const lastFeedByDb = new WeakMap<
   TrackerDatabase,
   { key: string; result: UnifiedActivityFeedResult }
 >();
 
 /**
- * Block 4 of Overview Page:
- * Single unified cross-wallet Activity Feed Today (WIB) combining `fillsToday` (grouped per `oid`)
- * and `ledgerToday`, loaded on-demand via bounded time-indexed Dexie queries (ZERO `allMids`
- * subscription, ZERO full-table `useLiveQuery`).
+ * Embedded borderless Unified Activity Feed Today (WIB) for Row 3 Tab 1.
+ * Loads on-demand via bounded reverse-time Dexie cursor (ZERO `allMids` subscription).
  */
 export function OverviewUnifiedFeed({
   wallets,
@@ -102,6 +106,7 @@ export function OverviewUnifiedFeed({
   const [customMinInput, setCustomMinInput] = useState<string>(
     String(DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD),
   );
+  const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState<number>(1);
 
   const cacheKey = `${typeFilter}:${minNotionalUsd}:${excludeMarketMakers}:${page}:${wallets.length}`;
@@ -124,12 +129,10 @@ export function OverviewUnifiedFeed({
       },
   );
 
-  // Reset pagination whenever filters change
   useEffect(() => {
     setPage(1);
   }, [typeFilter, minNotionalUsd, excludeMarketMakers]);
 
-  // Load feed asynchronously via single bounded reverse-time Dexie cursor + AbortController cleanup
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -167,7 +170,41 @@ export function OverviewUnifiedFeed({
     };
   }, [db, wallets, spotLookup, typeFilter, minNotionalUsd, excludeMarketMakers, page, refreshSignal]);
 
-  const handleSelectPresetMin = (val: number) => {
+  const visibleItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return feed.items;
+    return feed.items.filter((item) => {
+      if (
+        item.walletLabel.toLowerCase().includes(q) ||
+        item.walletAddress.toLowerCase().includes(q) ||
+        item.badge.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      if (item.kind === 'TRANSFER') {
+        return (
+          item.token.toLowerCase().includes(q) ||
+          (item.counterparty?.toLowerCase().includes(q) ?? false)
+        );
+      }
+      return (
+        item.displayName.toLowerCase().includes(q) ||
+        (item.hip3Badge?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [feed.items, searchQuery]);
+
+  const activePresetKey: MinPresetKey =
+    minNotionalUsd === 10_000
+      ? '10000'
+      : minNotionalUsd === 1_000
+        ? '1000'
+        : minNotionalUsd === 0
+          ? '0'
+          : 'custom';
+
+  const handleSelectPresetKey = (key: '10000' | '1000' | '0') => {
+    const val = Number(key);
     setMinNotionalUsd(val);
     setCustomMinInput(String(val));
   };
@@ -186,77 +223,44 @@ export function OverviewUnifiedFeed({
   };
 
   return (
-    <section
-      aria-label="Feed Aktivitas Terpadu Hari Ini (WIB)"
-      className="rounded-[16px] bg-[#0E1116] border border-white/[0.07] px-6 py-5 space-y-4"
-    >
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <h2 className="text-[15px] font-semibold text-[#F5F7FA] tracking-[-0.005em]">
-            Feed Aktivitas Terpadu
-          </h2>
-          <span className="text-[11.5px] text-[#6E7785] tabular-nums-strict">
-            · Hari Ini (WIB) · {feed.totalMatchingCount} peristiwa
-            {feed.excludedMarketMakerCount > 0
-              ? ` · ${feed.excludedMarketMakerCount} MM dikecualikan`
-              : ''}
+    <div aria-label="Feed Aktivitas Terpadu Hari Ini (WIB)">
+      {/* Inline Filter Toolbar */}
+      <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.06]">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <SegmentedControl
+            options={TYPE_OPTIONS}
+            value={typeFilter}
+            onChange={setTypeFilter}
+            ariaLabel="Filter tipe aktivitas"
+            mode="tabs"
+            size="xs"
+          />
+
+          <SearchInput
+            value={searchQuery}
+            onValueChange={setSearchQuery}
+            placeholder="Filter koin, wallet..."
+            aria-label="Filter aktivitas harian"
+            size="xs"
+            containerClassName="flex-1 min-w-[150px] sm:w-[190px] sm:flex-initial"
+          />
+
+          <span className="hidden xl:inline text-[11px] text-text-muted num-mono">
+            {feed.totalMatchingCount} peristiwa WIB
           </span>
         </div>
 
-        <span className="text-[11px] text-[#5A6372]">
-          Klik baris untuk membuka detail wallet
-        </span>
-      </div>
-
-      {/* Filter Toolbar (Clean single row, zero chip soup) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.04]">
-        {/* Type Segmented Tabs: All | Perp | Spot | Transfer */}
-        <div className="flex items-center gap-1" role="tablist" aria-label="Filter tipe aktivitas">
-          {TYPE_TABS.map((tab) => {
-            const active = typeFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTypeFilter(tab.id)}
-                className={`h-[28px] px-3 rounded-[7px] text-[11.5px] transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#161B22] text-[#F5F7FA] font-semibold'
-                    : 'text-[#6E7785] hover:text-[#E5E7EB]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Right Filters: Nominal Min Presets + Custom Input + Kecualikan MM */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
-            {MIN_NOTIONAL_PRESETS.map((preset) => {
-              const active = minNotionalUsd === preset.value;
-              return (
-                <button
-                  key={preset.value}
-                  type="button"
-                  onClick={() => handleSelectPresetMin(preset.value)}
-                  className={`h-[28px] px-2.5 rounded-[7px] text-[11px] tabular-nums-strict transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#161B22] text-[#D4F63D] font-semibold'
-                      : 'text-[#6E7785] hover:text-[#E5E7EB]'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            options={MIN_PRESET_OPTIONS}
+            value={activePresetKey === 'custom' ? ('custom' as '10000') : activePresetKey}
+            onChange={handleSelectPresetKey}
+            ariaLabel="Preset nominal minimum"
+            size="xs"
+            accentActive
+          />
 
-          <label className="inline-flex items-center gap-1 h-[28px] px-2 rounded-[7px] bg-[#11141A] border border-white/[0.06] text-[11px] text-[#6E7785]">
+          <label className="inline-flex items-center gap-1 h-[26px] px-2 rounded-[6px] bg-surface-input border border-border-default focus-within:border-accent-brand-border text-[10.5px] text-text-muted transition-colors">
             <span>Min $</span>
             <input
               type="text"
@@ -264,7 +268,7 @@ export function OverviewUnifiedFeed({
               aria-label="Nominal minimum USD"
               value={customMinInput}
               onChange={(e) => handleCustomMinChange(e.target.value)}
-              className="w-[64px] bg-transparent text-[#F5F7FA] tabular-nums-strict focus:outline-none"
+              className="w-[52px] bg-transparent text-text-primary num-mono focus:outline-none"
             />
           </label>
 
@@ -273,15 +277,16 @@ export function OverviewUnifiedFeed({
             role="switch"
             aria-checked={excludeMarketMakers}
             onClick={onToggleExcludeMarketMakers}
-            className={`h-[28px] px-2.5 rounded-[7px] border inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`h-[26px] px-2 rounded-[6px] border inline-flex items-center gap-1.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
               excludeMarketMakers
-                ? 'bg-[#161B22] border-[#D4F63D]/30 text-[#F5F7FA]'
-                : 'bg-transparent border-white/[0.08] text-[#8B94A3] hover:text-[#F5F7FA]'
+                ? 'bg-surface-elevated border-accent-brand-border text-text-primary'
+                : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
             }`}
           >
             <span
+              aria-hidden="true"
               className={`w-1.5 h-1.5 rounded-full ${
-                excludeMarketMakers ? 'bg-[#D4F63D]' : 'bg-[#5A6372]'
+                excludeMarketMakers ? 'bg-accent-brand' : 'bg-text-dim'
               }`}
             />
             <span>Kecualikan MM</span>
@@ -289,46 +294,47 @@ export function OverviewUnifiedFeed({
         </div>
       </div>
 
-      {/* Feed Rows (Borderless table, >= 52px row height, hairline dividers) */}
+      {/* Table / Stacked Mobile Body */}
       {isLoading && feed.items.length === 0 ? (
-        <div className="space-y-2.5 py-4">
+        <div className="p-4 sm:p-5 space-y-2.5" aria-busy="true">
           {[1, 2, 3, 4].map((row) => (
-            <div
-              key={row}
-              className="h-[52px] rounded-[8px] bg-[#13171F] animate-pulse"
-            />
+            <SkeletonBlock key={row} className="h-[46px] w-full rounded-[6px]" />
           ))}
         </div>
-      ) : feed.items.length === 0 ? (
-        <div className="py-12 text-center space-y-1.5">
-          <p className="text-[13px] font-medium text-[#E5E7EB]">
-            {minNotionalUsd > 0
-              ? `Tidak ada aktivitas di atas $${minNotionalUsd.toLocaleString('en-US')} sejak 00:00 WIB`
-              : 'Belum ada aktivitas hari ini (WIB) di cache lokal'}
+      ) : visibleItems.length === 0 ? (
+        <div className="px-5 py-12 text-center space-y-1.5">
+          <p className="text-[13px] font-medium text-text-body">
+            {searchQuery.trim()
+              ? `Tidak ada aktivitas cocok dengan "${searchQuery.trim()}"`
+              : minNotionalUsd > 0
+                ? `Tidak ada aktivitas di atas $${minNotionalUsd.toLocaleString('en-US')} sejak 00:00 WIB`
+                : 'Belum ada aktivitas hari ini (WIB) di cache lokal'}
           </p>
-          <p className="text-[11.5px] text-[#5A6372]">
-            {minNotionalUsd > 0
-              ? 'Turunkan nominal minimum ke $1K atau $0 untuk melihat transaksi lebih kecil.'
-              : 'Sapuan latar belakang sedang mengisi transaksi & transfer terbaru secara bertahap.'}
+          <p className="text-[11.5px] text-text-muted">
+            {searchQuery.trim()
+              ? 'Hapus kata kunci untuk melihat seluruh daftar peristiwa.'
+              : minNotionalUsd > 0
+                ? 'Turunkan filter ke ≥ $1K atau $0 untuk melihat transaksi lebih kecil.'
+                : 'Sapuan latar belakang sedang mengisi transaksi & transfer terbaru secara bertahap.'}
           </p>
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse">
+          {/* Desktop Table (md+) */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full min-w-[680px] border-collapse">
               <thead>
-                <tr className="h-[34px] border-b border-white/[0.04] text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-                  <th className="pr-3 text-left">JAM WIB</th>
-                  <th className="px-3 text-left">WALLET</th>
-                  <th className="px-3 text-left">AKSI &amp; ASET</th>
-                  <th className="px-3 text-right">NILAI USD</th>
-                  <th className="pl-3 text-right">DETAIL / PNL</th>
+                <tr className="h-[36px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+                  <th className="pl-5 pr-3 text-left">Jam WIB</th>
+                  <th className="px-3 text-left">Wallet</th>
+                  <th className="px-3 text-left">Aksi &amp; Aset</th>
+                  <th className="px-3 text-right">Nilai USD</th>
+                  <th className="pl-3 pr-5 text-right">Detail / PnL</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.04]">
-                {feed.items.map((item) => {
+              <tbody className="divide-y divide-white/[0.05]">
+                {visibleItems.map((item) => {
                   const badgeClass = getActivityBadgeClass(item);
-
                   return (
                     <tr
                       key={item.id}
@@ -340,42 +346,39 @@ export function OverviewUnifiedFeed({
                           onSelectActivity(item);
                         }
                       }}
-                      className="h-[54px] hover:bg-white/[0.025] focus:bg-white/[0.03] focus:outline-none transition-colors cursor-pointer"
+                      className="h-[52px] hover:bg-white/[0.025] focus:bg-white/[0.04] transition-colors cursor-pointer"
                     >
-                      {/* JAM WIB */}
-                      <td className="pr-3 align-middle text-[11.5px] text-[#6E7785] tabular-nums-strict whitespace-nowrap">
+                      <td className="pl-5 pr-3 align-middle text-[11.5px] text-text-muted num-mono whitespace-nowrap">
                         {formatWibTime(item.time).replace(' WIB', '')}
                       </td>
 
-                      {/* WALLET */}
                       <td className="px-3 align-middle">
-                        <div className="text-[13px] font-semibold text-[#F5F7FA] truncate max-w-[180px]">
+                        <div className="text-[12.5px] font-semibold text-text-primary truncate max-w-[170px]">
                           {item.walletLabel}
                         </div>
-                        <div className="text-[11px] text-[#5A6372] tabular-nums-strict">
+                        <div className="text-[10.5px] text-text-muted num-mono">
                           {shortenAddress(item.walletAddress)}
                         </div>
                       </td>
 
-                      {/* AKSI & ASET */}
                       <td className="px-3 align-middle">
                         {item.kind === 'TRANSFER' ? (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span
-                              className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold tracking-[0.04em] uppercase ${badgeClass}`}
+                              className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.04em] ${badgeClass}`}
                             >
                               {item.badge}
                             </span>
-                            <span className="text-[12.5px] font-semibold text-[#F5F7FA]">
+                            <span className="text-[12.5px] font-semibold text-text-primary">
                               {item.token}
                             </span>
                             {item.counterparty ? (
-                              <span className="text-[11px] text-[#6E7785] tabular-nums-strict">
+                              <span className="text-[11px] text-text-muted num-mono">
                                 · {item.direction === 'OUT' ? 'Ke' : 'Dari'}{' '}
                                 {shortenAddress(item.counterparty)}
                               </span>
                             ) : item.deltaType === 'withdraw' ? (
-                              <span className="text-[11px] text-[#5A6372]">
+                              <span className="text-[11px] text-text-muted">
                                 · Tujuan L1 tidak tersedia
                               </span>
                             ) : null}
@@ -383,20 +386,20 @@ export function OverviewUnifiedFeed({
                         ) : (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span
-                              className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold tracking-[0.04em] uppercase ${badgeClass}`}
+                              className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.04em] ${badgeClass}`}
                             >
                               {item.isFlip ? `⇄ ${item.badge}` : item.badge}
                             </span>
-                            <span className="text-[13px] font-semibold text-[#F5F7FA]">
+                            <span className="text-[12.5px] font-semibold text-text-primary">
                               {item.displayName}
                             </span>
                             {item.hip3Badge ? (
-                              <span className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(196,181,253,0.12)] text-[#C4B5FD] text-[9.5px] font-semibold">
+                              <span className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(167,139,250,0.13)] text-hip3 text-[9.5px] font-semibold">
                                 {item.hip3Badge}
                               </span>
                             ) : null}
                             {item.fillCount > 1 ? (
-                              <span className="text-[11px] text-[#6E7785] tabular-nums-strict">
+                              <span className="text-[10.5px] text-text-muted num-mono">
                                 · {item.fillCount} fills
                               </span>
                             ) : null}
@@ -404,17 +407,15 @@ export function OverviewUnifiedFeed({
                         )}
                       </td>
 
-                      {/* NILAI USD */}
-                      <td className="px-3 text-right align-middle tabular-nums-strict">
-                        <span className="text-[13px] font-semibold text-[#F5F7FA]">
+                      <td className="px-3 text-right align-middle num-mono">
+                        <span className="text-[12.5px] font-semibold text-text-primary">
                           {formatUsd(item.notionalUsd, { hideBalances, decimals: 0 })}
                         </span>
                       </td>
 
-                      {/* DETAIL / PNL */}
-                      <td className="pl-3 text-right align-middle tabular-nums-strict">
+                      <td className="pl-3 pr-5 text-right align-middle num-mono">
                         {item.kind === 'TRANSFER' ? (
-                          <span className="text-[11.5px] text-[#6E7785]">
+                          <span className="text-[11.5px] text-text-muted font-sans">
                             {item.isSelfTransfer
                               ? 'Self DEX'
                               : item.direction === 'IN'
@@ -426,10 +427,10 @@ export function OverviewUnifiedFeed({
                             <div
                               className={`text-[12px] font-semibold ${
                                 item.closedPnlUsd > 1e-6
-                                  ? 'text-[#22C55E]'
+                                  ? 'text-perp-long'
                                   : item.closedPnlUsd < -1e-6
-                                    ? 'text-[#EF4444]'
-                                    : 'text-[#6E7785] font-normal'
+                                    ? 'text-perp-short'
+                                    : 'text-text-muted font-normal'
                               }`}
                             >
                               {Math.abs(item.closedPnlUsd) > 1e-6
@@ -439,7 +440,7 @@ export function OverviewUnifiedFeed({
                                   })
                                 : `@ ${formatPrice(item.avgPx)}`}
                             </div>
-                            <div className="text-[10.5px] text-[#5A6372]">
+                            <div className="text-[10.5px] text-text-muted">
                               {item.feeUsd < -1e-9
                                 ? `Rebate +${formatUsd(Math.abs(item.feeUsd), { hideBalances })}`
                                 : `Fee -${formatUsd(Math.abs(item.feeUsd), { hideBalances })}`}
@@ -454,19 +455,86 @@ export function OverviewUnifiedFeed({
             </table>
           </div>
 
+          {/* Mobile Stacked Rows (< md, zero horizontal overflow) */}
+          <div className="md:hidden divide-y divide-white/[0.05]">
+            {visibleItems.map((item) => {
+              const badgeClass = getActivityBadgeClass(item);
+              return (
+                <button
+                  key={`mob:${item.id}`}
+                  type="button"
+                  onClick={() => onSelectActivity(item)}
+                  className="w-full text-left px-4 py-3 space-y-1.5 hover:bg-white/[0.025] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase ${badgeClass}`}
+                      >
+                        {item.kind !== 'TRANSFER' && item.isFlip
+                          ? `⇄ ${item.badge}`
+                          : item.badge}
+                      </span>
+                      <span className="text-[12.5px] font-semibold text-text-primary truncate">
+                        {item.kind === 'TRANSFER' ? item.token : item.displayName}
+                      </span>
+                    </div>
+                    <span className="text-[12.5px] font-semibold text-text-primary num-mono shrink-0">
+                      {formatUsd(item.notionalUsd, { hideBalances, decimals: 0 })}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-text-secondary truncate">
+                      {item.walletLabel}{' '}
+                      <span className="text-text-muted num-mono">
+                        · {formatWibTime(item.time).replace(' WIB', '')}
+                      </span>
+                    </span>
+                    <span className="num-mono shrink-0">
+                      {item.kind === 'TRANSFER' ? (
+                        <span className="text-text-muted font-sans">
+                          {item.isSelfTransfer
+                            ? 'Self DEX'
+                            : item.direction === 'IN'
+                              ? 'Masuk'
+                              : 'Keluar'}
+                        </span>
+                      ) : Math.abs(item.closedPnlUsd) > 1e-6 ? (
+                        <span
+                          className={`font-semibold ${
+                            item.closedPnlUsd > 0 ? 'text-perp-long' : 'text-perp-short'
+                          }`}
+                        >
+                          {formatCompactUsd(item.closedPnlUsd, {
+                            signed: true,
+                            hideBalances,
+                          })}
+                        </span>
+                      ) : (
+                        <span className="text-text-muted">@ {formatPrice(item.avgPx)}</span>
+                      )}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
           {feed.hasMore ? (
-            <div className="pt-2 flex justify-center">
-              <button
-                type="button"
+            <div className="py-3.5 border-t border-white/[0.06] flex justify-center">
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => setPage((p) => p + 1)}
-                className="h-[34px] px-4 rounded-[8px] bg-[#161B22] hover:bg-[#1E2530] border border-white/[0.08] text-[12px] font-medium text-[#E5E7EB] transition-colors cursor-pointer tabular-nums-strict"
+                className="num-mono"
               >
                 Muat lebih banyak ({feed.items.length} / {feed.totalMatchingCount})
-              </button>
+              </Button>
             </div>
           ) : null}
         </>
       )}
-    </section>
+    </div>
   );
 }

@@ -13,6 +13,7 @@ import type {
 } from '../../hooks/useSingleWalletData';
 import { useLiveMidsForCoins } from '../../store/liveMidsStore';
 import { formatCompactUsd } from '../../utils/format';
+import { SegmentedControl, StatusBadge, type SegmentedOption } from '../ui/Primitives';
 import { HeroNumber } from './HeroNumber';
 
 interface KpiStripProps {
@@ -32,12 +33,10 @@ interface KpiStripProps {
   hideBalances: boolean;
 }
 
-const PERIOD_LABELS: Record<PortfolioPeriodKey, { title: string; short: string }> = {
-  day: { title: '24H PORTFOLIO PNL', short: '1D' },
-  week: { title: '7D PORTFOLIO PNL', short: '1W' },
-  month: { title: '30D PORTFOLIO PNL', short: '1M' },
-  allTime: { title: 'ALL-TIME PORTFOLIO PNL', short: 'ALL' },
-};
+const REALIZED_SCOPE_OPTIONS: readonly SegmentedOption<RealizedPnlScope>[] = [
+  { value: 'ALL', label: 'All' },
+  { value: 'PERP_ONLY', label: 'Perp' },
+];
 
 function getModeDescriptor(mode: AccountEquityResult['mode']): string {
   switch (mode) {
@@ -54,15 +53,15 @@ function getModeDescriptor(mode: AccountEquityResult['mode']): string {
 }
 
 function signedColor(value: number | null): string {
-  if (value === null || Math.abs(value) < 1e-9) return 'text-[#F5F7FA]';
-  return value > 0 ? 'text-[#22C55E]' : 'text-[#EF4444]';
+  if (value === null || Math.abs(value) < 1e-9) return 'text-text-primary';
+  return value > 0 ? 'text-perp-long' : 'text-perp-short';
 }
 
 /**
- * Isolated leaf card subscribing selectively to `liveMidsStore` so live `allMids` ticks
- * update Unrealized PnL (Estimasi) smoothly without re-rendering sibling KPI cards or `PnlChart`.
+ * Isolated leaf cell subscribing selectively to `useLiveMidsForCoins` so live `allMids`
+ * ticks update Unrealized PnL (Estimasi) without re-rendering sibling cells or `PnlChart`.
  */
-function LiveUnrealizedPnlCard({
+function LiveUnrealizedPnlCell({
   positions,
   fallbackMainUPnl,
   fallbackHip3UPnl,
@@ -109,27 +108,48 @@ function LiveUnrealizedPnlCard({
     };
   }, [positions, liveMids, fallbackMainUPnl, fallbackHip3UPnl, fallbackTotalUPnl]);
 
+  const isPos = totalUPnl > 1e-9;
+  const isNeg = totalUPnl < -1e-9;
+
   return (
-    <div className="min-h-[126px] rounded-[16px] bg-[#0E1116] border border-white/[0.07] p-[18px] flex flex-col justify-between">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8B94A3]">
-          UNREALIZED PNL
-        </span>
-        <span className="text-[11px] text-[#6E7785]">· Estimasi</span>
+    <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0 sm:border-b xl:border-b-0 border-white/[0.08]">
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13.5px] font-semibold text-text-primary truncate">
+            Unrealized PnL
+          </span>
+          <span className="text-[10.5px] text-text-muted shrink-0">Estimasi</span>
+        </div>
+        <div className="text-[10.5px] text-text-muted uppercase tracking-[0.04em] num-mono">
+          PERP · LIVE MIDS
+        </div>
       </div>
 
-      <div className={`text-[26px] leading-[32px] font-semibold truncate ${signedColor(totalUPnl)}`}>
+      <div className={`text-[22px] sm:text-[23px] leading-[28px] font-semibold truncate ${signedColor(totalUPnl)}`}>
         <HeroNumber value={totalUPnl} signed hideBalances={hideBalances} />
       </div>
 
-      <div className="text-[11px] text-[#6E7785] tabular-nums-strict truncate">
-        Main {formatCompactUsd(mainUPnl, { signed: true, hideBalances })} · HIP-3{' '}
-        {formatCompactUsd(hip3UPnl, { signed: true, hideBalances })}
+      <div className="flex items-center justify-between gap-2 text-[11px] num-mono">
+        <span className="text-text-muted truncate">
+          Main {formatCompactUsd(mainUPnl, { signed: true, hideBalances })} · HIP-3{' '}
+          {formatCompactUsd(hip3UPnl, { signed: true, hideBalances })}
+        </span>
+        <span
+          className={`font-semibold shrink-0 ${
+            isPos ? 'text-perp-long' : isNeg ? 'text-perp-short' : 'text-text-muted'
+          }`}
+        >
+          {isPos ? '▲' : isNeg ? '▼' : '•'}
+        </span>
       </div>
     </div>
   );
 }
 
+/**
+ * Row 1 of Detail Wallet Left Column — 4-Column Welded Ticker Strip:
+ * `Total Ekuitas` | `Unrealized PnL (Est.)` | `Realized PnL (WIB)` | `Spot Holdings`
+ */
 export function KpiStrip({
   equity,
   positions,
@@ -141,7 +161,6 @@ export function KpiStrip({
   realizedPnlAll,
   realizedPnlPerp,
   portfolioPeriod,
-  onChangePortfolioPeriod,
   portfolioSummary,
   isBorrowLendLoading,
   hideBalances,
@@ -150,61 +169,65 @@ export function KpiStrip({
     realizedScope === 'PERP_ONLY' ? realizedPnlPerp : realizedPnlAll;
   const realizedVal = activeRealized?.selectedRealizedPnlUsd ?? 0;
 
-  const activePortfolioPnl = portfolioSummary[portfolioPeriod] ?? 0;
-  const otherPeriods = (['day', 'week', 'month', 'allTime'] as const).filter(
-    (p) => p !== portfolioPeriod,
-  );
-
   const isIncomplete = equity.balanceStatus === 'belum lengkap';
   const totalPerpEquity = equity.mainPerpAccountValueUsd + equity.hip3PerpAccountValueUsd;
+  const periodPnl = portfolioSummary[portfolioPeriod];
+  const nonStablePct =
+    equity.spotTotalUsd > 1e-6
+      ? (equity.spotNonStableUsd / equity.spotTotalUsd) * 100
+      : 0;
 
   return (
     <section
       aria-label="Ringkasan KPI Akun"
-      className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4"
+      className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08]"
     >
-      {/* KPI 1: Account Value (Hero with soft ambient glow) */}
-      <div className="min-h-[126px] rounded-[16px] bg-[#0E1116] ambient-glow-kpi border border-white/[0.08] p-[18px] flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8B94A3]">
-              ACCOUNT VALUE
+      {/* Cell 1: Total Ekuitas */}
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0 sm:border-b xl:border-b-0 border-white/[0.08]">
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13.5px] font-semibold text-text-primary truncate">
+              Total Ekuitas
             </span>
             {isIncomplete ? (
-              <span
+              <StatusBadge
+                tone="provisional"
+                className="text-[9.5px] px-1.5 py-0"
                 title="Ekuitas borrowLendUserState sedang ditarik atau belum tersedia (TTL 1 jam)"
-                className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(251,191,36,0.13)] text-[#FBBF24] text-[9.5px] font-semibold"
               >
-                {isBorrowLendLoading ? 'memuat B/L...' : 'belum lengkap'}
-              </span>
+                {isBorrowLendLoading ? 'memuat B/L' : 'belum lengkap'}
+              </StatusBadge>
             ) : null}
           </div>
-          <span className="text-[11px] text-[#5A6372]">
+          <div className="text-[10.5px] text-text-muted uppercase tracking-[0.04em] num-mono">
             {getModeDescriptor(equity.mode)}
-          </span>
+          </div>
         </div>
 
-        <div className="text-[26px] leading-[32px] font-semibold text-[#F5F7FA] truncate">
+        <div className="text-[22px] sm:text-[23px] leading-[28px] font-semibold text-text-primary truncate">
           <HeroNumber value={equity.accountValueUsd} hideBalances={hideBalances} />
         </div>
 
-        <div className="text-[11px] text-[#6E7785] tabular-nums-strict truncate">
-          {equity.requiresBorrowLend ? (
-            <>
-              Spot {formatCompactUsd(equity.spotTotalUsd, { hideBalances })} · B/L{' '}
-              {formatCompactUsd(equity.netBorrowLendUsd, { signed: true, hideBalances })}
-            </>
-          ) : (
-            <>
-              Perp {formatCompactUsd(totalPerpEquity, { hideBalances })} · Spot{' '}
-              {formatCompactUsd(equity.spotTotalUsd, { hideBalances })}
-            </>
-          )}
+        <div className="flex items-center justify-between gap-2 text-[11px] num-mono">
+          <span className="text-text-muted truncate">
+            {equity.requiresBorrowLend
+              ? `Spot ${formatCompactUsd(equity.spotTotalUsd, { hideBalances })} · B/L ${formatCompactUsd(equity.netBorrowLendUsd, { signed: true, hideBalances })}`
+              : `Perp ${formatCompactUsd(totalPerpEquity, { hideBalances })} · Spot ${formatCompactUsd(equity.spotTotalUsd, { hideBalances })}`}
+          </span>
+          {periodPnl !== null ? (
+            <span
+              className={`font-semibold shrink-0 ${
+                periodPnl >= 0 ? 'text-perp-long' : 'text-perp-short'
+              }`}
+            >
+              {periodPnl >= 0 ? '▲' : '▼'}
+            </span>
+          ) : null}
         </div>
       </div>
 
-      {/* KPI 2: Live Unrealized PnL (Estimasi, isolated liveMids subscription) */}
-      <LiveUnrealizedPnlCard
+      {/* Cell 2: Unrealized PnL (Est.) */}
+      <LiveUnrealizedPnlCell
         positions={positions}
         fallbackMainUPnl={mainPerpUPnlUsd}
         fallbackHip3UPnl={hip3PerpUPnlUsd}
@@ -212,94 +235,76 @@ export function KpiStrip({
         hideBalances={hideBalances}
       />
 
-      {/* KPI 3: Realized PnL Hari Ini (WIB) */}
-      <div className="min-h-[126px] rounded-[16px] bg-[#0E1116] border border-white/[0.07] p-[18px] flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8B94A3]">
-            REALIZED (WIB)
-          </span>
-          <div className="flex items-center gap-1 text-[10.5px]">
-            <button
-              type="button"
-              onClick={() => onChangeRealizedScope('ALL')}
-              className={`px-1.5 py-0.5 rounded-[5px] transition-colors cursor-pointer ${
-                realizedScope === 'ALL'
-                  ? 'bg-[#161B22] text-[#F5F7FA] font-semibold'
-                  : 'text-[#6E7785] hover:text-[#E5E7EB]'
-              }`}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeRealizedScope('PERP_ONLY')}
-              className={`px-1.5 py-0.5 rounded-[5px] transition-colors cursor-pointer ${
-                realizedScope === 'PERP_ONLY'
-                  ? 'bg-[#161B22] text-[#F5F7FA] font-semibold'
-                  : 'text-[#6E7785] hover:text-[#E5E7EB]'
-              }`}
-            >
-              Perp Only
-            </button>
+      {/* Cell 3: Realized PnL (WIB) */}
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-semibold text-text-primary truncate">
+              Realized PnL
+            </div>
+            <div className="text-[10.5px] text-text-muted uppercase tracking-[0.04em] num-mono">
+              HARI INI (WIB)
+            </div>
           </div>
+          <SegmentedControl
+            options={REALIZED_SCOPE_OPTIONS}
+            value={realizedScope}
+            onChange={onChangeRealizedScope}
+            ariaLabel="Cakupan Realized PnL"
+            size="xs"
+          />
         </div>
 
-        <div className={`text-[26px] leading-[32px] font-semibold truncate ${signedColor(realizedVal)}`}>
+        <div className={`text-[22px] sm:text-[23px] leading-[28px] font-semibold truncate ${signedColor(realizedVal)}`}>
           <HeroNumber value={realizedVal} signed hideBalances={hideBalances} />
         </div>
 
-        <div className="space-y-0.5">
-          <div className="text-[11px] text-[#6E7785] tabular-nums-strict truncate">
-            Perp{' '}
-            {formatCompactUsd(realizedPnlAll?.perpRealizedPnlUsd ?? 0, {
-              signed: true,
-              hideBalances,
-            })}{' '}
-            · Spot{' '}
-            {formatCompactUsd(realizedPnlAll?.spotRealizedPnlUsd ?? 0, {
-              signed: true,
-              hideBalances,
-            })}
-          </div>
-          <div className="flex items-center gap-1 text-[10.5px] text-[#5A6372]">
-            <Info className="w-3 h-3 shrink-0" />
-            <span>{FUNDING_EXCLUDED_DISCLOSURE}</span>
-          </div>
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1 text-text-muted truncate">
+            <Info className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{FUNDING_EXCLUDED_DISCLOSURE}</span>
+          </span>
+          <span
+            className={`num-mono font-semibold shrink-0 ${
+              realizedVal > 1e-9
+                ? 'text-perp-long'
+                : realizedVal < -1e-9
+                  ? 'text-perp-short'
+                  : 'text-text-muted'
+            }`}
+          >
+            {realizedVal > 1e-9 ? '▲' : realizedVal < -1e-9 ? '▼' : '•'}
+          </span>
         </div>
       </div>
 
-      {/* KPI 4: Portfolio PnL Multi-Periode */}
-      <div className="min-h-[126px] rounded-[16px] bg-[#0E1116] border border-white/[0.07] p-[18px] flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8B94A3]">
-            {PERIOD_LABELS[portfolioPeriod].title}
-          </span>
-          <span className="text-[11px] text-[#5A6372] font-medium">
-            {PERIOD_LABELS[portfolioPeriod].short}
-          </span>
+      {/* Cell 4: Spot Holdings */}
+      <div className="p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13.5px] font-semibold text-text-primary truncate">
+              Spot Holdings
+            </span>
+            <span className="text-[10.5px] text-spot-buy num-mono font-semibold shrink-0">
+              {nonStablePct.toFixed(0)}% Aset
+            </span>
+          </div>
+          <div className="text-[10.5px] text-text-muted uppercase tracking-[0.04em] num-mono">
+            NON-STABLE + KAS
+          </div>
         </div>
 
-        <div className={`text-[26px] leading-[32px] font-semibold truncate ${signedColor(activePortfolioPnl)}`}>
-          <HeroNumber value={activePortfolioPnl} signed hideBalances={hideBalances} />
+        <div className="text-[22px] sm:text-[23px] leading-[28px] font-semibold text-text-primary truncate">
+          <HeroNumber value={equity.spotTotalUsd} hideBalances={hideBalances} />
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] tabular-nums-strict overflow-x-auto">
-          {otherPeriods.map((period) => {
-            const val = portfolioSummary[period];
-            return (
-              <button
-                key={period}
-                type="button"
-                onClick={() => onChangePortfolioPeriod(period)}
-                className="inline-flex items-center gap-1 hover:opacity-100 opacity-85 transition-opacity cursor-pointer shrink-0"
-              >
-                <span className="text-[#5A6372]">{PERIOD_LABELS[period].short}</span>
-                <span className={signedColor(val)}>
-                  {val === null ? '—' : formatCompactUsd(val, { signed: true, hideBalances })}
-                </span>
-              </button>
-            );
-          })}
+        <div className="flex items-center justify-between gap-2 text-[11px] num-mono">
+          <span className="text-text-muted truncate">
+            Non-Stable {formatCompactUsd(equity.spotNonStableUsd, { hideBalances })}
+          </span>
+          <span className="text-text-secondary shrink-0">
+            Kas {formatCompactUsd(equity.spotStableUsd, { hideBalances })}
+          </span>
         </div>
       </div>
     </section>

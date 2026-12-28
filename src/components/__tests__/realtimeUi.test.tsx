@@ -22,9 +22,8 @@ vi.mock('recharts', async (importOriginal) => {
 import type {
   AccountEquityResult,
   ParsedPerpPosition,
-  WatchlistAggregationResult,
 } from '../../domain';
-import type { WalletSnapshotRecord, WatchlistWalletRecord } from '../../db/trackerDb';
+import type { WatchlistWalletRecord } from '../../db/trackerDb';
 import { useRealtimeEngine, type RealtimeEngineState } from '../../hooks/useRealtimeEngine';
 import type { PortfolioWindow } from '../../schemas/hyperliquidApi';
 import {
@@ -36,7 +35,6 @@ import {
 import { liveMidsStore } from '../../store/liveMidsStore';
 import { SweepProgressStore, useSweepProgress } from '../../store/sweepProgressStore';
 import { useWatchlistStore } from '../../store/watchlistStore';
-import { TopAggregationBar } from '../layout/TopAggregationBar';
 import { AddWalletSmartPasteModal } from '../modals/AddWalletSmartPasteModal';
 import { BackupJsonModal } from '../modals/BackupJsonModal';
 import { EditWalletModal } from '../modals/EditWalletModal';
@@ -149,57 +147,8 @@ const SAMPLE_PORTFOLIO_WINDOW: PortfolioWindow = {
   vlm: '1000000',
 };
 
-const SAMPLE_AGGREGATION: WatchlistAggregationResult = {
-  perpLongUsd: 200_000,
-  perpShortUsd: 0,
-  totalPerpExposureUsd: 200_000,
-  longPct: 100,
-  shortPct: 0,
-  totalPerpUPnlUsd: 20_000,
-  perpUPnlIsEstimated: true,
-  totalSpotHoldingsUsd: 0,
-  totalSpotStableUsd: 0,
-  totalSpotNonStableUsd: 0,
-  spotBuyTodayUsd: 0,
-  spotSellTodayUsd: 0,
-  netSpotFlowTodayUsd: 0,
-  spotFlowDirection: 'Netral',
-  spotFlowByToken: [],
-  totalWallets: 1,
-  positionsLoadedCount: 1,
-  fillsLoadedCount: 1,
-  incompleteBalanceCount: 0,
-  completeness: 'complete',
-};
-
-const SAMPLE_SNAPSHOT: WalletSnapshotRecord = {
-  address: '0x0ddf9bae2af4b874b96d287a5ad42eb47138a902',
-  updatedAt: 1_766_650_000_000,
-  mode: 'default',
-  modeFetchedAt: 1_766_650_000_000,
-  activeHip3Dexs: [],
-  lastFullHip3ScanAt: 1_766_650_000_000,
-  borrowLendState: null,
-  borrowLendFetchedAt: null,
-  equityCompleteness: 'complete',
-  balanceStatus: 'lengkap',
-  accountValueUsd: 500_000,
-  perpLongUsd: 200_000,
-  perpShortUsd: 0,
-  perpUPnlUsd: 20_000,
-  spotTotalUsd: 0,
-  spotStableUsd: 0,
-  spotNonStableUsd: 0,
-  netBorrowLendUsd: 0,
-  positions: SAMPLE_POSITIONS,
-  spotBalances: [],
-  statusBadge: 'LONG',
-  lastActiveTime: 1_766_650_000_000,
-  lastFillSyncedAt: 1_766_650_000_000,
-};
-
 describe('PnlChart React.memo isolation from live allMids ticks', () => {
-  it('updates Unrealized PnL KPI, Perp row, & TopAggregationBar live on allMids ticks with ZERO PnlChart re-renders', () => {
+  it('updates Unrealized PnL KPI & Perp row live on allMids ticks with ZERO PnlChart re-renders', () => {
     expect((PnlChart as unknown as { $$typeof?: symbol }).$$typeof).toBe(
       Symbol.for('react.memo'),
     );
@@ -217,32 +166,9 @@ describe('PnlChart React.memo isolation from live allMids ticks', () => {
         () => ({ day: 1000, week: 5000, month: 25000, allTime: 100000 }),
         [],
       );
-      const snapshots = useMemo(() => [SAMPLE_SNAPSHOT], []);
-      const sweepProgress = useMemo(
-        () => ({
-          running: true,
-          positionsSynced: 3,
-          fillsSynced: 2,
-          ledgerSynced: 1,
-          total: 10,
-          priorityFillsPending: 1,
-          lastCycleCompletedAt: null,
-        }),
-        [],
-      );
 
       return (
         <div>
-          <TopAggregationBar
-            aggregation={SAMPLE_AGGREGATION}
-            snapshots={snapshots}
-            spotLookup={null}
-            sweepProgress={sweepProgress}
-            isLeader={true}
-            hideBalances={false}
-            onRefreshAll={() => {}}
-            onCancelSweep={() => {}}
-          />
           <KpiStrip
             equity={SAMPLE_EQUITY}
             positions={SAMPLE_POSITIONS}
@@ -283,14 +209,11 @@ describe('PnlChart React.memo isolation from live allMids ticks', () => {
       root.render(<RealtimeHarness />);
     });
 
-    // Baseline after initial mount (Recharts ResponsiveContainer may commit once internally on mount)
     const rendersAfterMount = onChartRender.mock.calls.length;
     expect(rendersAfterMount).toBeGreaterThanOrEqual(1);
     expect(container.textContent).toContain('$100,000.00');
     expect(container.textContent).toContain('+$20,000.00');
-    expect(container.textContent).toContain('Positions 3/10 · Fills 2/10');
 
-    // Push multiple live WebSocket allMids ticks (BTC moves $100,000 -> $102,000 => +$4,000 uPnL -> +$24,000)
     act(() => {
       liveMidsStore.applyMidsUpdate({ BTC: '100500', ETH: '3400' });
       liveMidsStore.flushNow();
@@ -300,13 +223,9 @@ describe('PnlChart React.memo isolation from live allMids ticks', () => {
       liveMidsStore.flushNow();
     });
 
-    // Live UI cells (Perp Row, KPI Unrealized PnL, TopAggregationBar) MUST reflect updated BTC price
     expect(container.textContent).toContain('$102,000.00');
     expect(container.textContent).toContain('+$24,000.00');
-    expect(container.textContent).toContain('$204.0K');
     expect(container.textContent).toContain('Estimasi');
-
-    // PnlChart MUST have ZERO additional renders from allMids ticks!
     expect(onChartRender).toHaveBeenCalledTimes(rendersAfterMount);
   });
 });
@@ -403,6 +322,7 @@ describe('PassiveModeBanner & Ambil Alih takeover + WalletHeader status states',
             activeHip3Dexs={[]}
             subAccountCount={null}
             positionCount={1}
+            equity={SAMPLE_EQUITY}
             isLeader={role === 'leader'}
             wsStatus={role === 'leader' ? 'live' : 'offline'}
             isLoading={false}
@@ -411,7 +331,6 @@ describe('PassiveModeBanner & Ambil Alih takeover + WalletHeader status states',
             hasError={false}
             lastUpdatedAt={null}
             hideBalances={false}
-            onToggleHideBalances={() => {}}
             onTogglePin={() => {}}
             onOpenEdit={() => {}}
             onRefresh={() => {}}

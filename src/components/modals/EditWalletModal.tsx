@@ -1,9 +1,9 @@
 import { memo, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { X } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 import type { WatchlistWalletRecord } from '../../db/trackerDb';
-import { shortenAddress } from '../../utils/format';
-
 import { MAX_WS_USER_FILLS_SUBSCRIPTIONS } from '../../services/wsManager';
+import { shortenAddress } from '../../utils/format';
+import { Button } from '../ui/Primitives';
 
 interface EditWalletModalProps {
   wallet: WatchlistWalletRecord | null;
@@ -16,7 +16,7 @@ interface EditWalletModalProps {
   onDelete: (address: string) => Promise<void>;
 }
 
-const MAX_PINNED_LIVE_WS = MAX_WS_USER_FILLS_SUBSCRIPTIONS - 1; // 7 pinned + 1 active = 8 unique users
+const MAX_PINNED_LIVE_WS = MAX_WS_USER_FILLS_SUBSCRIPTIONS - 1;
 
 export const EditWalletModal = memo(function EditWalletModal({
   wallet,
@@ -48,8 +48,13 @@ export const EditWalletModal = memo(function EditWalletModal({
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [wallet, onClose]);
 
   if (!wallet) return null;
@@ -105,46 +110,50 @@ export const EditWalletModal = memo(function EditWalletModal({
     }
   };
 
+  const projectedPinned =
+    totalPinnedCount + (pinned && !wallet.pinned ? 1 : !pinned && wallet.pinned ? -1 : 0);
+  const nearOrOverLimit = projectedPinned >= MAX_PINNED_LIVE_WS - 1;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Edit Wallet"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+      data-testid="edit-wallet-modal"
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-4"
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[680px] rounded-[16px] bg-[#0E1116] border border-white/[0.09] shadow-2xl overflow-hidden"
+        className="w-full max-w-[640px] rounded-[10px] bg-surface-panel border border-white/[0.12] overflow-hidden flex flex-col max-h-[90vh]"
       >
-        {/* Header (Frame 3 Blok 2A) */}
-        <div className="px-6 py-4 border-b border-white/[0.04] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h2 className="text-[15px] font-semibold text-[#F5F7FA]">Edit Wallet</h2>
-            <span className="text-[12px] text-[#6E7785] tabular-nums-strict truncate">
+        <div className="px-5 py-4 bg-rail border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+            <h2 className="text-[15px] font-semibold text-text-primary">Edit Wallet</h2>
+            <span className="text-[12px] text-text-muted num-mono truncate">
               · {shortenAddress(wallet.address, 8, 6)}
             </span>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="icon"
             onClick={onClose}
             aria-label="Tutup modal"
-            className="p-1 rounded-md text-[#6E7785] hover:text-[#F5F7FA] hover:bg-white/[0.05] transition-colors cursor-pointer"
+            className="shrink-0"
           >
-            <X className="w-4 h-4" />
-          </button>
+            <X className="w-4 h-4 text-text-secondary" />
+          </Button>
         </div>
 
-        {/* Body */}
-        <div className="px-6 py-4 space-y-4">
+        <div className="px-5 py-4 space-y-4 overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-3.5">
             <div className="space-y-1.5">
               <label
                 htmlFor="edit-wallet-label"
-                className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E7785]"
+                className="block text-[11px] font-semibold text-text-secondary"
               >
-                LABEL WALLET
+                Label Wallet
               </label>
               <input
                 id="edit-wallet-label"
@@ -152,16 +161,16 @@ export const EditWalletModal = memo(function EditWalletModal({
                 maxLength={80}
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                className="w-full h-[36px] rounded-[8px] bg-[#11141A] border border-white/[0.07] px-3 text-[12.5px] font-medium text-[#F5F7FA] focus:outline-none focus:border-white/[0.18]"
+                className="w-full h-[36px] rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border px-3 text-[12.5px] font-medium text-text-primary transition-colors"
               />
             </div>
 
             <div className="space-y-1.5">
               <label
                 htmlFor="edit-wallet-note"
-                className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E7785]"
+                className="block text-[11px] font-semibold text-text-secondary"
               >
-                CATATAN PRIBADI
+                Catatan Pribadi
               </label>
               <input
                 id="edit-wallet-note"
@@ -170,30 +179,27 @@ export const EditWalletModal = memo(function EditWalletModal({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Strategi, pola hedging, atau catatan riset..."
-                className="w-full h-[36px] rounded-[8px] bg-[#11141A] border border-white/[0.07] px-3 text-[12.5px] text-[#E5E7EB] placeholder:text-[#5A6372] focus:outline-none focus:border-white/[0.18]"
+                className="w-full h-[36px] rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border px-3 text-[12.5px] text-text-body placeholder:text-text-muted transition-colors"
               />
             </div>
           </div>
 
-          {/* Tags & Pin Row */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E7785] mr-1">
-                TAG:
-              </span>
+              <span className="text-[11px] font-semibold text-text-secondary mr-1">Tag:</span>
               {tags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-[#161B22] border border-white/[0.07] text-[11px] text-[#E5E7EB]"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[11px] text-text-body"
                 >
                   <span>{tag}</span>
                   <button
                     type="button"
                     onClick={() => handleRemoveTag(tag)}
                     aria-label={`Hapus tag ${tag}`}
-                    className="text-[#6E7785] hover:text-[#F5F7FA] cursor-pointer"
+                    className="text-text-muted hover:text-text-primary cursor-pointer"
                   >
-                    ×
+                    <X className="w-3 h-3" />
                   </button>
                 </span>
               ))}
@@ -207,106 +213,86 @@ export const EditWalletModal = memo(function EditWalletModal({
                   onBlur={handleAddTag}
                   placeholder="+ Tag"
                   aria-label="Tambah tag"
-                  className="w-[82px] h-[24px] rounded-[5px] bg-transparent focus:bg-[#11141A] border border-transparent focus:border-white/[0.12] px-2 text-[11px] text-[#E5E7EB] placeholder:text-[#5A6372] focus:outline-none"
+                  className="w-[86px] h-[26px] rounded-[5px] bg-surface-input border border-border-default focus:border-accent-brand-border px-2 text-[11px] text-text-primary placeholder:text-text-muted transition-colors"
                 />
               ) : null}
             </div>
 
             <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-              <span className="text-[11.5px] text-[#8B94A3]">Pin (Live WS userFills)</span>
+              <span className="text-[11.5px] text-text-secondary">Pin (Live WS userFills)</span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={pinned}
                 onClick={() => setPinned((p) => !p)}
-                className={`w-9 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
-                  pinned ? 'bg-[#D4F63D]' : 'bg-[#1D2430]'
+                className={`w-9 h-5 rounded-full border transition-colors p-0.5 cursor-pointer ${
+                  pinned
+                    ? 'bg-accent-brand border-accent-brand'
+                    : 'bg-surface-input border-border-default'
                 }`}
               >
                 <span
-                  className={`block w-4 h-4 rounded-full transition-transform ${
-                    pinned
-                      ? 'translate-x-4 bg-[#0A0C0F]'
-                      : 'translate-x-0 bg-[#8B94A3]'
+                  className={`block w-3.5 h-3.5 rounded-full transition-transform ${
+                    pinned ? 'translate-x-4 bg-white' : 'translate-x-0 bg-text-secondary'
                   }`}
                 />
               </button>
             </label>
           </div>
 
-          {/* Subtle WS <= 8 unique user priority note */}
-          {(() => {
-            const projectedPinned =
-              totalPinnedCount + (pinned && !wallet.pinned ? 1 : !pinned && wallet.pinned ? -1 : 0);
-            const nearOrOverLimit = projectedPinned >= MAX_PINNED_LIVE_WS - 1;
-            return (
-              <div
-                className={`text-[11px] flex items-center justify-between gap-2 ${
-                  projectedPinned > MAX_PINNED_LIVE_WS
-                    ? 'text-[#FBBF24]'
-                    : nearOrOverLimit
-                      ? 'text-[#C9AC74]'
-                      : 'text-[#5A6372]'
-                }`}
-              >
-                <span>
-                  Prioritas WebSocket live: maks. {MAX_WS_USER_FILLS_SUBSCRIPTIONS} user unik (1
-                  wallet aktif + {MAX_PINNED_LIVE_WS} Pinned teratas).
-                </span>
-                <span className="tabular-nums-strict shrink-0 font-medium">
-                  {projectedPinned}/{MAX_PINNED_LIVE_WS} Pinned
-                </span>
-              </div>
-            );
-          })()}
+          <div
+            className={`text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+              projectedPinned > MAX_PINNED_LIVE_WS
+                ? 'text-risk-med'
+                : nearOrOverLimit
+                  ? 'text-[#C7B27C]'
+                  : 'text-text-muted'
+            }`}
+          >
+            <span>
+              Prioritas WebSocket live: maks. {MAX_WS_USER_FILLS_SUBSCRIPTIONS} user unik (1
+              wallet aktif + {MAX_PINNED_LIVE_WS} Pinned teratas).
+            </span>
+            <span className="num-mono shrink-0 font-medium">
+              {projectedPinned}/{MAX_PINNED_LIVE_WS} Pinned
+            </span>
+          </div>
         </div>
 
-        {/* Footer with 2-Step Safe Delete Confirmation */}
-        <div className="px-6 py-3.5 border-t border-white/[0.04] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-5 py-3.5 bg-rail border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
           {confirmDelete ? (
-            <div className="flex items-center gap-2.5 text-[12px]">
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
               <span className="text-[#FCA5A5]">Yakin hapus wallet ini?</span>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
+              <Button
+                variant="danger"
+                size="xs"
+                onClick={() => void handleConfirmDelete()}
                 disabled={isSaving}
-                className="px-2.5 py-1 rounded-[6px] bg-[rgba(239,68,68,0.18)] hover:bg-[rgba(239,68,68,0.28)] text-[#FCA5A5] font-semibold transition-colors cursor-pointer"
               >
                 Ya, Hapus
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="text-[#8B94A3] hover:text-[#F5F7FA] cursor-pointer"
-              >
+              </Button>
+              <Button variant="ghost" size="xs" onClick={() => setConfirmDelete(false)}>
                 Batal
-              </button>
+              </Button>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="text-[12px] font-semibold text-[#EF4444] hover:text-[#FCA5A5] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-perp-short hover:text-[#FCA5A5] transition-colors cursor-pointer"
             >
-              Hapus dari Watchlist
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Hapus dari Watchlist</span>
             </button>
           )}
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="text-[12px] font-semibold text-[#8B94A3] hover:text-[#F5F7FA] transition-colors cursor-pointer"
-            >
+          <div className="flex items-center gap-2 ml-auto">
+            <Button variant="ghost" size="sm" onClick={onClose}>
               Batal
-            </button>
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="h-[32px] px-4 rounded-[8px] bg-[#161B22] hover:bg-[#1E2530] border border-white/[0.11] text-[12px] font-semibold text-[#F5F7FA] transition-colors cursor-pointer"
-            >
+            </Button>
+            <Button type="submit" variant="primary" size="sm" disabled={isSaving}>
               {isSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
-            </button>
+            </Button>
           </div>
         </div>
       </form>

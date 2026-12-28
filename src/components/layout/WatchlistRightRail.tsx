@@ -1,0 +1,948 @@
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  ArrowDownUp,
+  ChevronDown,
+  Filter,
+  Pencil,
+  Plus,
+  RefreshCw,
+  ShieldOff,
+  Sparkles,
+  Star,
+  X,
+} from 'lucide-react';
+import {
+  filterAndSortWatchlist,
+  isMarketMakerWallet,
+  selectLiquidationRiskPositions,
+  type WatchlistFilterMode,
+  type WatchlistRowWithSnapshot,
+  type WatchlistSortMode,
+} from '../../domain';
+import type {
+  WalletSnapshotRecord,
+  WalletStatusBadge,
+  WatchlistWalletRecord,
+} from '../../db/trackerDb';
+import { formatCompactUsd, shortenAddress } from '../../utils/format';
+import { formatWibTime } from '../../utils/timeWib';
+import { Button, SearchInput, StatusBadge } from '../ui/Primitives';
+import { HeroNumber } from '../wallet/HeroNumber';
+import type { AppActiveView } from './AppTopBar';
+
+export interface WatchlistRightRailProps {
+  activeView: AppActiveView;
+  wallets: readonly WatchlistWalletRecord[];
+  snapshots: readonly WalletSnapshotRecord[];
+  snapshotsByAddress: ReadonlyMap<string, WalletSnapshotRecord>;
+  selectedAddress: string | null;
+  activeWalletRecord: WatchlistWalletRecord | null;
+  activeWalletEquityUsd: number | null;
+  activeWalletModeLabel?: string | null;
+  activeWalletUpdatedAt?: number | null;
+  activeWalletIncomplete?: boolean;
+  totalEquityUsd: number;
+  positionsSyncedCount: number;
+  mmWalletCount: number;
+  incompleteBalanceCount: number;
+  isPositionsProvisional: boolean;
+  excludeMarketMakers: boolean;
+  isLeader: boolean;
+  hideBalances: boolean;
+  filter: WatchlistFilterMode;
+  sortBy: WatchlistSortMode;
+  mobileDrawerOpen: boolean;
+  onCloseMobileDrawer: () => void;
+  onSelectAddress: (address: string) => void;
+  onSelectPriorityPosition: (address: string) => void;
+  onChangeFilter: (filter: WatchlistFilterMode) => void;
+  onChangeSort: (sort: WatchlistSortMode) => void;
+  onToggleExcludeMarketMakers: () => void;
+  onOpenAddModal: () => void;
+  onOpenEditModal: (wallet: WatchlistWalletRecord) => void;
+  onOpenBackupModal: () => void;
+  onRefreshPrimary: () => void;
+  onLoadSeedWallets: () => void;
+}
+
+const RAIL_ROW_HEIGHT = 54;
+
+const SORT_LABELS: Record<WatchlistSortMode, string> = {
+  accountValue: 'Ekuitas',
+  uPnl: 'uPnL',
+  lastActive: 'Aktif',
+  addedAt: 'Urutan',
+};
+
+function getInitials(label: string, address: string): string {
+  const cleaned = label.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase();
+  }
+  if (words.length === 1 && words[0]!.length >= 2) {
+    return words[0]!.slice(0, 2).toUpperCase();
+  }
+  return address.slice(2, 4).toUpperCase();
+}
+
+function getEmblemStyle(badge: WalletStatusBadge | undefined): string {
+  switch (badge) {
+    case 'LONG':
+      return 'bg-[rgba(46,184,114,0.14)] text-perp-long border-perp-long/30';
+    case 'SHORT':
+      return 'bg-[rgba(229,83,83,0.14)] text-perp-short border-perp-short/30';
+    case 'SPOT':
+    case 'PERP+SPOT':
+      return 'bg-[rgba(56,189,248,0.14)] text-spot-buy border-spot-buy/30';
+    default:
+      return 'bg-surface-elevated text-text-secondary border-border-default';
+  }
+}
+
+function getDirectionBadgeText(badge: WalletStatusBadge | undefined): {
+  label: string;
+  className: string;
+} {
+  switch (badge) {
+    case 'LONG':
+      return { label: 'LONG', className: 'text-perp-long' };
+    case 'SHORT':
+      return { label: 'SHORT', className: 'text-perp-short' };
+    case 'SPOT':
+      return { label: 'SPOT', className: 'text-spot-buy' };
+    case 'PERP+SPOT':
+      return { label: 'PERP+SPOT', className: 'text-spot-buy' };
+    default:
+      return { label: 'IDLE', className: 'text-text-dim' };
+  }
+}
+
+interface PriorityItem {
+  key: string;
+  walletAddress: string;
+  walletLabel: string;
+  ticker: string;
+  direction: 'LONG' | 'SHORT';
+  sizeUsd: number;
+  kind: 'risk' | 'size';
+  metricText: string;
+  metricClass: string;
+  subText: string;
+}
+
+interface VirtualWatchlistRowsProps {
+  rows: readonly WatchlistRowWithSnapshot[];
+  activeView: AppActiveView;
+  selectedAddress: string | null;
+  hideBalances: boolean;
+  maxHeightClass?: string;
+  onSelectAddress: (address: string) => void;
+  onOpenEditModal: (wallet: WatchlistWalletRecord) => void;
+}
+
+/**
+ * Dense 3-column virtualized watchlist (`Wallet | Ekuitas | uPnL / Arah`).
+ * Strictly ZERO `liveMidsStore` subscriptions — renders static Dexie snapshot figures only.
+ */
+function VirtualWatchlistRows({
+  rows,
+  activeView,
+  selectedAddress,
+  hideBalances,
+  maxHeightClass = 'h-[336px]',
+  onSelectAddress,
+  onOpenEditModal,
+}: VirtualWatchlistRowsProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => RAIL_ROW_HEIGHT,
+    overscan: 6,
+    initialRect: { width: 340, height: 336 },
+  });
+
+  const virtualItems = virtualizer.getVirtualItems();
+  const useVirtualized = virtualItems.length > 0;
+
+  const renderRow = (row: WatchlistRowWithSnapshot) => {
+    const { wallet, snapshot } = row;
+    const isActive = activeView === 'wallet' && selectedAddress === wallet.address;
+    const badge = snapshot?.statusBadge;
+    const dirInfo = getDirectionBadgeText(badge);
+    const uPnl = snapshot?.perpUPnlUsd ?? null;
+    const isIncomplete = snapshot?.balanceStatus === 'belum lengkap';
+    const initials = getInitials(wallet.label, wallet.address);
+
+    return (
+      <div
+        className={`group relative h-[54px] px-4 flex items-center transition-colors border-b border-white/[0.04] ${
+          isActive
+            ? 'bg-surface-active'
+            : 'hover:bg-surface-hover/55'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => onSelectAddress(wallet.address)}
+          className="w-full grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] items-center gap-2 text-left cursor-pointer"
+        >
+          {/* Col 1: Emblem + Label + Short Address */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`w-[30px] h-[30px] rounded-full border flex items-center justify-center text-[10.5px] font-bold num-mono shrink-0 ${getEmblemStyle(
+                badge,
+              )}`}
+            >
+              {initials}
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1 min-w-0">
+                {wallet.pinned ? (
+                  <Star className="w-2.5 h-2.5 text-risk-med fill-risk-med shrink-0" />
+                ) : null}
+                <span
+                  className={`text-[12.5px] truncate ${
+                    isActive
+                      ? 'font-semibold text-accent-brand'
+                      : 'font-semibold text-text-primary'
+                  }`}
+                >
+                  {wallet.label}
+                </span>
+              </div>
+              <div className="text-[10.5px] text-text-muted num-mono truncate">
+                {shortenAddress(wallet.address, 4, 4)}
+                {isIncomplete ? ' · !' : ''}
+              </div>
+            </div>
+          </div>
+
+          {/* Col 2: Ekuitas */}
+          <div className="text-right num-mono min-w-0">
+            <div className="text-[12px] font-semibold text-text-primary truncate">
+              {snapshot
+                ? formatCompactUsd(snapshot.accountValueUsd, { hideBalances })
+                : '—'}
+            </div>
+          </div>
+
+          {/* Col 3: uPnL / Arah */}
+          <div className="text-right num-mono min-w-0 pr-0 group-hover:pr-6 transition-[padding]">
+            {uPnl !== null && Math.abs(uPnl) > 1e-6 ? (
+              <div
+                title="Unrealized PnL berdasarkan snapshot terakhir"
+                className={`text-[11.5px] font-semibold truncate ${
+                  uPnl > 0 ? 'text-perp-long' : 'text-perp-short'
+                }`}
+              >
+                {formatCompactUsd(uPnl, { signed: true, hideBalances })}
+              </div>
+            ) : (
+              <div className="text-[11px] text-text-dim">$0</div>
+            )}
+            <div className={`text-[9.5px] font-semibold tracking-[0.03em] ${dirInfo.className}`}>
+              {dirInfo.label}
+            </div>
+          </div>
+        </button>
+
+        {/* Subtle Hover Edit Button */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenEditModal(wallet);
+          }}
+          title={`Edit ${wallet.label}`}
+          aria-label={`Edit ${wallet.label}`}
+          className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute right-2.5 w-6 h-6 rounded-[5px] bg-surface-panel border border-border-default flex items-center justify-center text-text-secondary hover:text-text-primary transition-opacity cursor-pointer"
+        >
+          <Pencil className="w-3 h-3" />
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      ref={scrollRef}
+      data-testid="watchlist-virtual-scroll"
+      className={`${maxHeightClass} overflow-y-auto`}
+    >
+      {useVirtualized ? (
+        <div
+          style={{
+            height: `${virtualizer.getTotalSize()}px`,
+            width: '100%',
+            position: 'relative',
+          }}
+        >
+          {virtualItems.map((vItem) => {
+            const row = rows[vItem.index];
+            if (!row) return null;
+            return (
+              <div
+                key={row.wallet.address}
+                data-index={vItem.index}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: `${vItem.size}px`,
+                  transform: `translateY(${vItem.start}px)`,
+                }}
+              >
+                {renderRow(row)}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div>
+          {rows.map((row) => (
+            <div key={row.wallet.address}>{renderRow(row)}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Docked Right Rail (~28% desktop column) + Mobile Watchlist Drawer (< lg).
+ * Replaces the legacy permanent left sidebar completely:
+ * 1. Top Block: Hero Equity (`Total Ekuitas Watchlist` / `Ekuitas Wallet`) + 2×2 read-only button grid
+ * 2. Middle Block: Dense 3-column virtualized Watchlist (`@tanstack/react-virtual`, ZERO `allMids` sub)
+ * 3. Bottom Block: Top 5 Prioritas Cepat (Nearest Liquidation Risk / Largest Open Positions)
+ */
+export const WatchlistRightRail = memo(function WatchlistRightRail({
+  activeView,
+  wallets,
+  snapshots,
+  snapshotsByAddress,
+  selectedAddress,
+  activeWalletRecord,
+  activeWalletEquityUsd,
+  activeWalletModeLabel,
+  activeWalletUpdatedAt,
+  activeWalletIncomplete = false,
+  totalEquityUsd,
+  positionsSyncedCount,
+  mmWalletCount,
+  incompleteBalanceCount,
+  isPositionsProvisional,
+  excludeMarketMakers,
+  isLeader,
+  hideBalances,
+  filter,
+  sortBy,
+  mobileDrawerOpen,
+  onCloseMobileDrawer,
+  onSelectAddress,
+  onSelectPriorityPosition,
+  onChangeFilter,
+  onChangeSort,
+  onToggleExcludeMarketMakers,
+  onOpenAddModal,
+  onOpenEditModal,
+  onOpenBackupModal,
+  onRefreshPrimary,
+  onLoadSeedWallets,
+}: WatchlistRightRailProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showFilterControls, setShowFilterControls] = useState(false);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Close mobile drawer on Escape + lock body scroll
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobileDrawer();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileDrawerOpen, onCloseMobileDrawer]);
+
+  const filteredRows = useMemo(
+    () =>
+      filterAndSortWatchlist(wallets, snapshotsByAddress, {
+        query: searchQuery,
+        filter,
+        sortBy,
+        sortDirection: 'desc',
+        pinFirst: false,
+      }),
+    [wallets, snapshotsByAddress, searchQuery, filter, sortBy],
+  );
+
+  // Latest sync timestamp across snapshots (or active wallet updatedAt in Detail mode)
+  const latestSyncMs = useMemo(() => {
+    if (activeView === 'wallet' && activeWalletUpdatedAt) {
+      return activeWalletUpdatedAt;
+    }
+    let maxTs = 0;
+    for (const s of snapshots) {
+      if (s.updatedAt > maxTs) maxTs = s.updatedAt;
+    }
+    return maxTs > 0 ? maxTs : null;
+  }, [activeView, activeWalletUpdatedAt, snapshots]);
+
+  // Top 5 Priority Items: Nearest High/Med Liq Risk first, topped up with Largest Positions (0 allMids sub)
+  const priorityItems = useMemo<PriorityItem[]>(() => {
+    const items: PriorityItem[] = [];
+    const seen = new Set<string>();
+
+    const risky = selectLiquidationRiskPositions({
+      wallets,
+      snapshots,
+      includeMediumRisk: true,
+      excludeMarketMakers,
+    });
+
+    for (const r of risky) {
+      if (items.length >= 5) break;
+      const key = `${r.walletAddress}:${r.coin}`;
+      seen.add(key);
+      items.push({
+        key,
+        walletAddress: r.walletAddress,
+        walletLabel: r.walletLabel,
+        ticker: r.ticker,
+        direction: r.direction,
+        sizeUsd: r.positionValueUsd,
+        kind: 'risk',
+        metricText: `${r.distanceDisplay}`,
+        metricClass: r.risk === 'HIGH' ? 'text-perp-short' : 'text-risk-med',
+        subText: r.risk === 'HIGH' ? 'Liq High' : 'Liq Med',
+      });
+    }
+
+    if (items.length < 5) {
+      const walletMap = new Map<string, WatchlistWalletRecord>();
+      for (const w of wallets) {
+        if (excludeMarketMakers && isMarketMakerWallet(w)) continue;
+        walletMap.set(w.address.toLowerCase(), w);
+      }
+
+      const largestCandidates: Array<{
+        key: string;
+        walletAddress: string;
+        walletLabel: string;
+        ticker: string;
+        direction: 'LONG' | 'SHORT';
+        sizeUsd: number;
+        uPnl: number;
+        leverage: number;
+      }> = [];
+
+      for (const snap of snapshots) {
+        const addr = snap.address.toLowerCase();
+        const wallet = walletMap.get(addr);
+        if (!wallet) continue;
+        for (const pos of snap.positions) {
+          const key = `${addr}:${pos.coin}`;
+          if (seen.has(key)) continue;
+          largestCandidates.push({
+            key,
+            walletAddress: addr,
+            walletLabel: wallet.label,
+            ticker: pos.ticker,
+            direction: pos.direction,
+            sizeUsd: pos.positionValueUsd,
+            uPnl: pos.unrealizedPnlUsd,
+            leverage: pos.leverageValue,
+          });
+        }
+      }
+
+      largestCandidates.sort((a, b) => b.sizeUsd - a.sizeUsd);
+      for (const cand of largestCandidates) {
+        if (items.length >= 5) break;
+        items.push({
+          key: cand.key,
+          walletAddress: cand.walletAddress,
+          walletLabel: cand.walletLabel,
+          ticker: cand.ticker,
+          direction: cand.direction,
+          sizeUsd: cand.sizeUsd,
+          kind: 'size',
+          metricText: formatCompactUsd(cand.uPnl, { signed: true, hideBalances }),
+          metricClass: cand.uPnl >= 0 ? 'text-perp-long' : 'text-perp-short',
+          subText: `${cand.direction} ${cand.leverage}x`,
+        });
+      }
+    }
+
+    return items;
+  }, [wallets, snapshots, excludeMarketMakers, hideBalances]);
+
+  const isWalletMode = activeView === 'wallet' && activeWalletRecord !== null;
+  const heroValue = isWalletMode ? (activeWalletEquityUsd ?? 0) : totalEquityUsd;
+
+  const handleFourthButtonClick = () => {
+    if (isWalletMode && activeWalletRecord) {
+      onOpenEditModal(activeWalletRecord);
+      return;
+    }
+    setShowFilterControls((prev) => {
+      const next = !prev;
+      if (next) {
+        window.setTimeout(() => filterInputRef.current?.focus(), 40);
+      }
+      return next;
+    });
+  };
+
+  const renderWatchlistBlock = (isDrawer: boolean) => (
+    <div className={isDrawer ? 'flex-1 flex flex-col min-h-0' : 'flex flex-col'}>
+      {/* Watchlist Block Header */}
+      <div className="px-4 pt-3.5 pb-2.5 space-y-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-[14px] font-semibold text-text-primary tracking-[-0.01em]">
+              Watchlist
+            </h2>
+            <span className="text-[11px] text-text-muted num-mono">
+              {filteredRows.length}/{wallets.length}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <div className="relative inline-flex items-center">
+              <select
+                value={sortBy}
+                onChange={(e) => onChangeSort(e.target.value as WatchlistSortMode)}
+                aria-label="Urutkan watchlist"
+                className="appearance-none bg-surface-input border border-border-default hover:border-border-strong rounded-[5px] pl-2 pr-6 py-0.5 text-[10.5px] font-medium text-text-secondary hover:text-text-primary cursor-pointer"
+              >
+                {(Object.keys(SORT_LABELS) as WatchlistSortMode[]).map((key) => (
+                  <option key={key} value={key} className="bg-surface-panel text-text-primary">
+                    {SORT_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3 h-3 text-text-muted absolute right-1.5 pointer-events-none" />
+            </div>
+
+            {!isDrawer ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFilterControls((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      window.setTimeout(() => filterInputRef.current?.focus(), 40);
+                    }
+                    return next;
+                  });
+                }}
+                aria-label="Tampilkan filter watchlist"
+                title="Cari & filter watchlist"
+                className={`w-6 h-6 rounded-[5px] border flex items-center justify-center transition-colors cursor-pointer ${
+                  showFilterControls || searchQuery || filter !== 'ALL'
+                    ? 'bg-accent-brand-dim border-accent-brand-border text-accent-brand'
+                    : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
+                }`}
+              >
+                <Filter className="w-3 h-3" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Collapsible Mini Search & Category Filter (always open in mobile drawer) */}
+        {isDrawer || showFilterControls || searchQuery.length > 0 || filter !== 'ALL' ? (
+          <div className="space-y-2">
+            <SearchInput
+              ref={isDrawer ? undefined : filterInputRef}
+              value={searchQuery}
+              onValueChange={setSearchQuery}
+              placeholder="Filter label, tag, 0x..."
+              aria-label="Filter daftar watchlist"
+              size="xs"
+            />
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'ALL', label: 'Semua' },
+                  { id: 'PINNED', label: 'Pinned' },
+                  { id: 'PERP', label: 'Perp' },
+                  { id: 'SPOT', label: 'Spot' },
+                ] as const
+              ).map((item) => {
+                const active =
+                  filter === item.id || (item.id === 'PERP' && filter === 'PERP_ACTIVE');
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onChangeFilter(item.id)}
+                    className={`h-[24px] px-2 rounded-[5px] text-[10.5px] transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-surface-elevated border border-border-default text-text-primary font-semibold'
+                        : 'border border-transparent text-text-muted hover:text-text-primary'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* 3-Column Subheader (`Wallet | Ekuitas | uPnL / Arah`) */}
+      <div className="px-4 py-1.5 border-y border-white/[0.06] bg-surface-plot/50 grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] gap-2 text-[10.5px] font-medium text-text-muted shrink-0">
+        <span>Wallet</span>
+        <span className="text-right">Ekuitas</span>
+        <span className="text-right">uPnL / Arah</span>
+      </div>
+
+      {/* Virtualized Rows or Empty States */}
+      {wallets.length === 0 ? (
+        <div className="px-4 py-8 text-center space-y-3">
+          <p className="text-[12.5px] font-medium text-text-body">
+            Watchlist masih kosong
+          </p>
+          <p className="text-[11.5px] text-text-muted leading-[1.5]">
+            Tambahkan alamat 0x... lewat Smart Paste atau muat 22 wallet uji nyata Hyperliquid.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              if (isDrawer) onCloseMobileDrawer();
+              onLoadSeedWallets();
+            }}
+            className="w-full"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-accent-brand" />
+            <span>Muat Contoh Wallet Uji (22)</span>
+          </Button>
+        </div>
+      ) : filteredRows.length === 0 ? (
+        <div className="px-4 py-8 text-center space-y-1">
+          <p className="text-[12px] text-text-secondary">Tidak ada wallet yang cocok</p>
+          <p className="text-[11px] text-text-muted">Ubah filter atau kata kunci pencarian.</p>
+        </div>
+      ) : (
+        <VirtualWatchlistRows
+          rows={filteredRows}
+          activeView={activeView}
+          selectedAddress={selectedAddress}
+          hideBalances={hideBalances}
+          maxHeightClass={isDrawer ? 'flex-1 min-h-0' : 'h-[324px]'}
+          onSelectAddress={(addr) => {
+            onSelectAddress(addr);
+            if (isDrawer) onCloseMobileDrawer();
+          }}
+          onOpenEditModal={(w) => {
+            if (isDrawer) onCloseMobileDrawer();
+            onOpenEditModal(w);
+          }}
+        />
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      {/* Docked Right Rail (Desktop lg+ right 28% column; on mobile stacks cleanly with Hero + Actions + Prioritas) */}
+      <aside
+        aria-label="Panel Samping Watchlist & Aksi Cepat"
+        className="bg-rail flex flex-col divide-y divide-white/[0.08] min-w-0"
+      >
+        {/* TOP BLOCK: Hero Equity + Timestamp/Refresh + 2×2 Read-Only Button Grid */}
+        <div
+          className="p-4 sm:p-5 space-y-3.5"
+          data-testid="overview-kpi-equity"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h2 className="text-[13.5px] font-semibold text-text-body truncate">
+                {isWalletMode ? 'Ekuitas Wallet' : 'Total Ekuitas Watchlist'}
+              </h2>
+              {!isWalletMode && isPositionsProvisional ? (
+                <StatusBadge
+                  tone="provisional"
+                  className="text-[9.5px] px-1.5 py-0"
+                  title="Sapuan latar belakang masih berjalan atau belum mencakup seluruh watchlist."
+                >
+                  Sementara
+                </StatusBadge>
+              ) : null}
+              {isWalletMode && activeWalletIncomplete ? (
+                <StatusBadge tone="provisional" className="text-[9.5px] px-1.5 py-0">
+                  Belum lengkap
+                </StatusBadge>
+              ) : null}
+            </div>
+
+            <span className="px-2 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[10.5px] font-medium text-text-secondary num-mono shrink-0">
+              {isWalletMode
+                ? (activeWalletModeLabel ?? 'Hyperliquid')
+                : `${positionsSyncedCount}/${wallets.length} wallet`}
+            </span>
+          </div>
+
+          {/* Big Hero Monospace Value */}
+          <div className="space-y-1.5">
+            <div className="text-[28px] sm:text-[30px] leading-[34px] font-bold text-text-primary truncate">
+              <HeroNumber value={heroValue} hideBalances={hideBalances} />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+              <div className="flex items-center gap-2 num-mono">
+                <span>
+                  {latestSyncMs
+                    ? `${formatWibTime(latestSyncMs).replace(' WIB', '')} WIB`
+                    : 'Menunggu sinkronisasi'}
+                </span>
+                {isLeader ? (
+                  <button
+                    type="button"
+                    onClick={onRefreshPrimary}
+                    disabled={wallets.length === 0}
+                    className="inline-flex items-center gap-1 text-text-secondary hover:text-text-primary transition-colors cursor-pointer disabled:opacity-40 font-sans"
+                  >
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    <span>Refresh</span>
+                  </button>
+                ) : (
+                  <span className="text-text-dim font-sans">Read-Cache</span>
+                )}
+              </div>
+
+              {!isWalletMode && (excludeMarketMakers && mmWalletCount > 0) ? (
+                <span className="text-[10.5px] text-text-muted">
+                  penuh (termasuk {mmWalletCount} MM)
+                </span>
+              ) : !isWalletMode && incompleteBalanceCount > 0 ? (
+                <span className="text-[10.5px] text-incomplete">
+                  {incompleteBalanceCount} belum lengkap
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {/* 2×2 Read-Only Action Button Grid (mirrors reference 2×2 action grid geometry) */}
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            {/* Top-Left: Solid Coral-Orange Primary CTA */}
+            <button
+              type="button"
+              onClick={onOpenAddModal}
+              className="h-[42px] px-3 rounded-[7px] bg-accent-cta hover:bg-accent-cta-hover active:bg-accent-cta-active text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Tambah Wallet</span>
+            </button>
+
+            {/* Top-Right: Matte Charcoal Toggle — Kecualikan MM */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={excludeMarketMakers}
+              onClick={onToggleExcludeMarketMakers}
+              className={`h-[42px] px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                excludeMarketMakers
+                  ? 'bg-surface-elevated border-accent-brand-border text-text-primary'
+                  : 'bg-surface-elevated/70 border-border-default text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  excludeMarketMakers ? 'bg-accent-brand' : 'bg-text-dim'
+                }`}
+              />
+              <ShieldOff className="w-3.5 h-3.5 shrink-0 opacity-75 hidden sm:inline" aria-hidden="true" />
+              <span>Kecualikan MM</span>
+            </button>
+
+            {/* Bottom-Left: Matte Charcoal — Export / Import */}
+            <button
+              type="button"
+              onClick={onOpenBackupModal}
+              className="h-[40px] px-3 rounded-[7px] bg-surface-elevated hover:bg-surface-hover border border-border-default hover:border-border-strong text-[12px] font-medium text-text-body hover:text-text-primary inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowDownUp className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
+              <span>Export / Import</span>
+            </button>
+
+            {/* Bottom-Right: Matte Charcoal — Edit Wallet (Detail) / Filter Watchlist (Overview) */}
+            <button
+              type="button"
+              onClick={handleFourthButtonClick}
+              className={`h-[40px] px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                !isWalletMode && showFilterControls
+                  ? 'bg-surface-hover border-border-strong text-text-primary'
+                  : 'bg-surface-elevated hover:bg-surface-hover border-border-default hover:border-border-strong text-text-body hover:text-text-primary'
+              }`}
+            >
+              {isWalletMode ? (
+                <>
+                  <Pencil className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
+                  <span>Edit Wallet</span>
+                </>
+              ) : (
+                <>
+                  <Filter className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
+                  <span>Filter Watchlist</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* MIDDLE BLOCK: Watchlist (Desktop lg+ inline; on mobile accessible via Top Bar Watchlist Drawer) */}
+        <div className="hidden lg:block">{renderWatchlistBlock(false)}</div>
+
+        {/* BOTTOM BLOCK: Prioritas Cepat (Top 5 Liq Risk / Largest Open Positions) */}
+        <div className="flex flex-col">
+          <div className="px-4 pt-3.5 pb-2 flex items-center justify-between gap-2">
+            <h2 className="text-[14px] font-semibold text-text-primary tracking-[-0.01em]">
+              Prioritas Cepat
+            </h2>
+            <span className="text-[10.5px] text-text-muted">
+              Liq. Terdekat / Terbesar
+            </span>
+          </div>
+
+          <div className="px-4 py-1.5 border-y border-white/[0.06] bg-surface-plot/50 grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] gap-2 text-[10.5px] font-medium text-text-muted">
+            <span>Posisi</span>
+            <span className="text-right">Size USD</span>
+            <span className="text-right">Jarak / PnL</span>
+          </div>
+
+          {priorityItems.length === 0 ? (
+            <div className="px-4 py-7 text-center text-[11.5px] text-text-muted">
+              Belum ada posisi Perp terbuka pada filter saat ini.
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.04]">
+              {priorityItems.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onSelectPriorityPosition(item.walletAddress)}
+                  className="w-full px-4 py-2.5 grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] items-center gap-2 text-left hover:bg-surface-hover/55 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-[2px] rotate-45 shrink-0 ${
+                        item.kind === 'risk'
+                          ? 'bg-perp-short'
+                          : item.direction === 'LONG'
+                            ? 'bg-perp-long'
+                            : 'bg-accent-brand'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-semibold text-text-primary truncate">
+                        {item.ticker}
+                      </div>
+                      <div className="text-[10px] text-text-muted truncate">
+                        {item.walletLabel}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right text-[11.5px] font-semibold text-text-body num-mono truncate">
+                    {formatCompactUsd(item.sizeUsd, { hideBalances })}
+                  </div>
+
+                  <div className="text-right num-mono min-w-0">
+                    <div className={`text-[11.5px] font-semibold truncate ${item.metricClass}`}>
+                      {item.metricText}
+                    </div>
+                    <div className="text-[9.5px] text-text-muted truncate">
+                      {item.subText}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Mobile Watchlist Slide-Over Drawer (< lg / 390px) */}
+      {mobileDrawerOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Watchlist Drawer"
+          data-testid="mobile-watchlist-drawer"
+          className="lg:hidden fixed inset-0 z-50 flex"
+        >
+          <div
+            onClick={onCloseMobileDrawer}
+            className="fixed inset-0 bg-black/75"
+          />
+          <aside className="relative z-10 w-[88vw] max-w-[340px] h-full bg-rail border-r border-white/[0.10] flex flex-col">
+            <div className="h-[52px] px-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-[5px] bg-accent-brand inline-flex items-center justify-center">
+                  <span className="w-2.5 h-0.5 rounded-full bg-white" />
+                </span>
+                <span className="text-[14px] font-bold text-text-primary">
+                  HL·TRACK
+                </span>
+                <span className="text-[11px] text-text-muted num-mono">
+                  ({wallets.length})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseMobileDrawer}
+                aria-label="Tutup Watchlist Drawer"
+                className="w-7 h-7 rounded-[6px] hover:bg-white/[0.06] flex items-center justify-center text-text-secondary hover:text-text-primary cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {renderWatchlistBlock(true)}
+
+            <div className="p-3 border-t border-white/[0.08] grid grid-cols-2 gap-2 shrink-0">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  onCloseMobileDrawer();
+                  onOpenAddModal();
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  onCloseMobileDrawer();
+                  onOpenBackupModal();
+                }}
+              >
+                <ArrowDownUp className="w-3.5 h-3.5" />
+                <span>Backup JSON</span>
+              </Button>
+            </div>
+          </aside>
+        </div>
+      ) : null}
+    </>
+  );
+});

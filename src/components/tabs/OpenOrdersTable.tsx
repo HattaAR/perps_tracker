@@ -7,6 +7,7 @@ import type { OpenOrder } from '../../schemas/hyperliquidApi';
 import type { LazyTabState } from '../../hooks/useSingleWalletData';
 import { formatPrice, formatSize, formatUsd } from '../../utils/format';
 import { formatWibTime } from '../../utils/timeWib';
+import { Button, SkeletonBlock } from '../ui/Primitives';
 
 export type OrderMarketFilter = 'ALL' | 'PERP' | 'SPOT';
 
@@ -29,18 +30,9 @@ export function OpenOrdersTable({
 }: OpenOrdersTableProps) {
   if (tabState.status === 'loading' || tabState.status === 'idle') {
     return (
-      <div className="px-6 py-6 space-y-3">
+      <div className="p-5 space-y-2.5" aria-busy="true">
         {[1, 2, 3].map((row) => (
-          <div
-            key={row}
-            className="h-[46px] flex items-center justify-between gap-4 border-b border-white/[0.04] last:border-b-0"
-          >
-            <div className="h-4 w-16 rounded skeleton-shimmer" />
-            <div className="h-3.5 w-24 rounded skeleton-shimmer" />
-            <div className="h-3.5 w-32 rounded skeleton-shimmer" />
-            <div className="h-3.5 w-20 rounded skeleton-shimmer" />
-            <div className="h-3.5 w-24 rounded skeleton-shimmer" />
-          </div>
+          <SkeletonBlock key={row} className="h-[44px] w-full rounded-[6px]" />
         ))}
       </div>
     );
@@ -48,17 +40,13 @@ export function OpenOrdersTable({
 
   if (tabState.status === 'error') {
     return (
-      <div className="px-6 py-10 text-center space-y-3">
-        <p className="text-[13px] text-[#FCA5A5]">
+      <div className="px-5 py-10 text-center space-y-3">
+        <p className="text-[12.5px] text-[#FCA5A5]">
           {tabState.error ?? 'Gagal memuat daftar Open Orders.'}
         </p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="px-3.5 py-1.5 rounded-[8px] bg-[#161B22] border border-white/[0.08] text-[12px] text-[#F5F7FA] hover:bg-[#1E2530] cursor-pointer"
-        >
+        <Button variant="secondary" size="sm" onClick={onRetry}>
           Coba Lagi
-        </button>
+        </Button>
       </div>
     );
   }
@@ -93,12 +81,12 @@ export function OpenOrdersTable({
 
   if (enriched.length === 0) {
     return (
-      <div className="px-6 py-12 text-center space-y-1.5">
-        <p className="text-[13.5px] font-medium text-[#E5E7EB]">
+      <div className="px-5 py-12 text-center space-y-1.5">
+        <p className="text-[13px] font-medium text-text-body">
           Tidak ada Open Orders aktif
           {filter !== 'ALL' ? ` untuk filter ${filter}` : ''}
         </p>
-        <p className="text-[12px] text-[#5A6372]">
+        <p className="text-[11.5px] text-text-muted">
           Tidak ditemukan antrean limit order atau trigger TP/SL terbuka saat ini.
         </p>
       </div>
@@ -107,87 +95,87 @@ export function OpenOrdersTable({
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[880px] border-collapse">
+      <table className="w-full min-w-[820px] border-collapse">
         <thead>
-          <tr className="h-[40px] border-b border-white/[0.04] text-[10px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-            <th className="pl-6 pr-2 text-left">MARKET</th>
-            <th className="px-2 text-left">KOIN</th>
-            <th className="px-2 text-left">ARAH &amp; TIPE ORDER</th>
-            <th className="px-2 text-right">LIMIT / TRIGGER PX</th>
-            <th className="px-2 text-right">SIZE / ORIG SIZE</th>
-            <th className="px-2 text-right">NILAI ORDER</th>
-            <th className="pl-2 pr-6 text-right">WAKTU (WIB)</th>
+          <tr className="h-[36px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+            <th className="pl-5 pr-2 text-left">Market</th>
+            <th className="px-2 text-left">Koin</th>
+            <th className="px-2 text-left">Arah &amp; Tipe Order</th>
+            <th className="px-2 text-right">Limit / Trigger Px</th>
+            <th className="px-2 text-right">Size / Orig Size</th>
+            <th className="px-2 text-right">Nilai Order</th>
+            <th className="pl-2 pr-5 text-right">Waktu (WIB)</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-white/[0.04]">
+        <tbody className="divide-y divide-white/[0.05]">
           {enriched.map(({ order, resolved, isBuy, effectivePx, sz, origSz, orderValueUsd }) => {
             const isSpot = resolved.market === 'SPOT';
             const isOutcome = resolved.market === 'OUTCOME';
-            const isReduceOrTpsl = Boolean(order.reduceOnly || order.isPositionTpsl || order.isTrigger);
+            const isReduceOrTpsl = Boolean(
+              order.reduceOnly || order.isPositionTpsl || order.isTrigger,
+            );
 
-            let marketBadgeClass = 'bg-white/[0.07] text-[#E5E7EB]';
+            let marketBadgeClass = 'bg-white/[0.07] text-text-body';
             let sideTitle = isBuy ? 'Limit Long' : 'Limit Short';
-            let sideColorClass = isBuy ? 'text-[#22C55E]' : 'text-[#EF4444]';
+            let sideColorClass = isBuy ? 'text-perp-long' : 'text-perp-short';
             let sideSubtitle = `${order.orderType ?? 'Limit'}${order.tif ? ` · ${order.tif}` : ''}`;
 
             if (isOutcome) {
-              marketBadgeClass = 'bg-[rgba(244,114,182,0.13)] text-[#F472B6]';
+              marketBadgeClass = 'bg-[rgba(244,114,182,0.13)] text-outcome';
               sideTitle = isBuy ? 'Outcome Buy' : 'Outcome Sell';
-              sideColorClass = 'text-[#F472B6]';
+              sideColorClass = 'text-outcome';
             } else if (isSpot) {
               if (isBuy) {
-                marketBadgeClass = 'bg-[rgba(34,211,238,0.12)] text-[#22D3EE]';
+                marketBadgeClass = 'bg-[rgba(56,189,248,0.12)] text-spot-buy';
                 sideTitle = 'Limit Buy';
-                sideColorClass = 'text-[#22D3EE]';
+                sideColorClass = 'text-spot-buy';
                 sideSubtitle = `Rencana akumulasi${order.tif ? ` · ${order.tif}` : ''}`;
               } else {
-                marketBadgeClass = 'bg-[rgba(251,146,60,0.12)] text-[#FB923C]';
+                marketBadgeClass = 'bg-[rgba(229,169,59,0.12)] text-spot-sell';
                 sideTitle = 'Limit Sell';
-                sideColorClass = 'text-[#FB923C]';
-                sideSubtitle = `Tembok jual · Distribusi`;
+                sideColorClass = 'text-spot-sell';
+                sideSubtitle = 'Tembok jual · Distribusi';
               }
             } else if (isReduceOrTpsl) {
-              marketBadgeClass = 'bg-white/[0.07] text-[#E5E7EB]';
+              marketBadgeClass = 'bg-white/[0.07] text-text-body';
               sideTitle = order.isPositionTpsl
                 ? 'TP / SL · Reduce-Only'
                 : `${isBuy ? 'Buy' : 'Sell'} · Reduce-Only`;
-              sideColorClass = 'text-[#EAB308]';
+              sideColorClass = 'text-risk-med';
               sideSubtitle = `${order.orderType ?? 'Trigger'}${
                 order.reduceOnly ? ' · Reduce-Only' : ''
               }`;
             } else if (isBuy) {
-              marketBadgeClass = 'bg-[rgba(34,197,94,0.12)] text-[#22C55E]';
+              marketBadgeClass = 'bg-[rgba(46,184,114,0.12)] text-perp-long';
             } else {
-              marketBadgeClass = 'bg-[rgba(239,68,68,0.12)] text-[#EF4444]';
+              marketBadgeClass = 'bg-[rgba(229,83,83,0.12)] text-perp-short';
             }
 
             return (
               <tr
                 key={`${order.coin}:${order.oid}`}
-                className="h-[56px] hover:bg-white/[0.02] transition-colors"
+                className="h-[54px] hover:bg-white/[0.025] transition-colors"
               >
-                {/* MARKET */}
-                <td className="pl-6 pr-2 align-middle">
+                <td className="pl-5 pr-2 align-middle">
                   <div className="flex items-center gap-1.5">
                     <span
-                      className={`px-2 py-0.5 rounded-[5px] text-[10px] font-semibold tracking-[0.04em] ${marketBadgeClass}`}
+                      className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.04em] ${marketBadgeClass}`}
                     >
                       {resolved.market}
                     </span>
                     {resolved.isHip3 ? (
-                      <span className="px-1.5 py-0.5 rounded-[5px] bg-[rgba(167,139,250,0.13)] text-[#C4B5FD] text-[9.5px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(167,139,250,0.13)] text-hip3 text-[9.5px] font-semibold">
                         HIP-3 · {resolved.dex}
                       </span>
                     ) : null}
                   </div>
                 </td>
 
-                {/* KOIN */}
                 <td className="px-2 align-middle">
-                  <div className="text-[13px] font-semibold text-[#F5F7FA]">
+                  <div className="text-[12.5px] font-semibold text-text-primary">
                     {resolved.displayName}
                   </div>
-                  <div className="text-[11px] text-[#5A6372]">
+                  <div className="text-[10.5px] text-text-muted">
                     {isSpot
                       ? resolved.pairName ?? order.coin
                       : resolved.isHip3
@@ -196,31 +184,26 @@ export function OpenOrdersTable({
                   </div>
                 </td>
 
-                {/* ARAH & TIPE */}
                 <td className="px-2 align-middle">
-                  <div className={`text-[13px] font-semibold ${sideColorClass}`}>
+                  <div className={`text-[12.5px] font-semibold ${sideColorClass}`}>
                     {sideTitle}
                   </div>
-                  <div className="text-[11px] text-[#6E7785]">{sideSubtitle}</div>
+                  <div className="text-[10.5px] text-text-muted">{sideSubtitle}</div>
                 </td>
 
-                {/* LIMIT / TRIGGER PX */}
-                <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] font-semibold text-[#F5F7FA]">
-                  {order.isTrigger ? `⚡ ${formatPrice(effectivePx)}` : formatPrice(effectivePx)}
+                <td className="px-2 text-right align-middle num-mono text-[12.5px] font-semibold text-text-primary">
+                  {order.isTrigger ? `Trigger ${formatPrice(effectivePx)}` : formatPrice(effectivePx)}
                 </td>
 
-                {/* SIZE / ORIG SIZE */}
-                <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] text-[#8B94A3]">
+                <td className="px-2 text-right align-middle num-mono text-[12px] text-text-secondary">
                   {hideBalances ? '••••' : `${formatSize(sz)} / ${formatSize(origSz)}`}
                 </td>
 
-                {/* NILAI ORDER */}
-                <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] font-semibold text-[#F5F7FA]">
+                <td className="px-2 text-right align-middle num-mono text-[12.5px] font-semibold text-text-primary">
                   {formatUsd(orderValueUsd, { hideBalances })}
                 </td>
 
-                {/* WAKTU WIB */}
-                <td className="pl-2 pr-6 text-right align-middle tabular-nums-strict text-[12px] text-[#6E7785]">
+                <td className="pl-2 pr-5 text-right align-middle num-mono text-[11.5px] text-text-muted">
                   {formatWibTime(order.timestamp)}
                 </td>
               </tr>

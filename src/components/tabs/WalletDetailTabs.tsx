@@ -1,20 +1,31 @@
 import { memo, useState } from 'react';
+import { Layers } from 'lucide-react';
 import type {
+  NetSpotFlowSummary,
+  ParsedLedgerTransfer,
   ParsedPerpPosition,
   PositionOpenResult,
+  SequencedFill,
   SpotBalancesSummary,
   SpotMetaLookup,
 } from '../../domain';
 import type { OpenOrder, SubAccount, VaultEquity } from '../../schemas/hyperliquidApi';
 import type { DetailTabId, LazyTabState } from '../../hooks/useSingleWalletData';
+import { TodayFillsPanel } from '../activity/TodayFillsPanel';
+import { TodayTransfersPanel } from '../activity/TodayTransfersPanel';
+import { SegmentedControl, type SegmentedOption } from '../ui/Primitives';
 import { OpenOrdersTable, type OrderMarketFilter } from './OpenOrdersTable';
 import { PerpPositionsTable } from './PerpPositionsTable';
 import { SpotBalancesTable } from './SpotBalancesTable';
 import { SubAccountsVaultsTab } from './SubAccountsVaultsTab';
 
+export type WalletPanelTabId = DetailTabId | 'activity';
+type ActivitySubView = 'both' | 'fills' | 'transfers';
+
 interface WalletDetailTabsProps {
-  activeTab: DetailTabId;
-  onChangeTab: (tab: DetailTabId) => void;
+  walletAddress: string;
+  activeTab: WalletPanelTabId;
+  onChangeTab: (tab: WalletPanelTabId) => void;
   positions: readonly ParsedPerpPosition[];
   positionOpenMap: Readonly<Record<string, PositionOpenResult>>;
   isOpenTimesLoading: boolean;
@@ -23,12 +34,35 @@ interface WalletDetailTabsProps {
   allMids: Record<string, string>;
   openOrdersTab: LazyTabState<OpenOrder[]>;
   subAccountsTab: LazyTabState<{ subAccounts: SubAccount[]; vaults: VaultEquity[] }>;
+  todayFills: readonly SequencedFill[];
+  startOfTodayWibMs: number;
+  netSpotFlow: NetSpotFlowSummary | null;
+  todayTransfers: readonly ParsedLedgerTransfer[];
   hideBalances: boolean;
   onMonitorSubAccount: (address: string, label: string) => void;
+  onMonitorAddress: (address: string) => void;
   onRetryTab: (tab: DetailTabId) => void;
 }
 
+const ORDER_FILTER_OPTIONS: readonly SegmentedOption<OrderMarketFilter>[] = [
+  { value: 'ALL', label: 'Semua' },
+  { value: 'PERP', label: 'Perp' },
+  { value: 'SPOT', label: 'Spot' },
+];
+
+const ACTIVITY_SUB_OPTIONS: readonly SegmentedOption<ActivitySubView>[] = [
+  { value: 'both', label: 'Gabungan' },
+  { value: 'fills', label: 'Transaksi' },
+  { value: 'transfers', label: 'Transfer' },
+];
+
+/**
+ * Row 3 of Detail Wallet Left Column — Full-Width Consolidated Tabbed Table Panel.
+ * Houses all 5 wallet detail sections in ONE unified bento frame:
+ * `Perp Positions` | `Spot Balances` | `Open Orders` | `Transaksi & Transfer Hari Ini` | `Sub-Accounts`
+ */
 export const WalletDetailTabs = memo(function WalletDetailTabs({
+  walletAddress,
   activeTab,
   onChangeTab,
   positions,
@@ -39,11 +73,17 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
   allMids,
   openOrdersTab,
   subAccountsTab,
+  todayFills,
+  startOfTodayWibMs,
+  netSpotFlow,
+  todayTransfers,
   hideBalances,
   onMonitorSubAccount,
+  onMonitorAddress,
   onRetryTab,
 }: WalletDetailTabsProps) {
   const [orderFilter, setOrderFilter] = useState<OrderMarketFilter>('ALL');
+  const [activitySubView, setActivitySubView] = useState<ActivitySubView>('both');
 
   const spotCount = spotSummary
     ? spotSummary.balances.filter((b) => b.total > 1e-8).length
@@ -54,93 +94,94 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
     subAccountsTab.status === 'loaded'
       ? subAccountsTab.data.subAccounts.length + subAccountsTab.data.vaults.length
       : null;
+  const activityCount = todayFills.length + todayTransfers.length;
 
-  const tabs: ReadonlyArray<{ id: DetailTabId; label: string; count: number | null }> = [
+  const tabs: ReadonlyArray<{ id: WalletPanelTabId; label: string; count: number | null }> = [
     { id: 'perp', label: 'Perp Positions', count: positions.length },
     { id: 'spot', label: 'Spot Balances', count: spotCount },
     { id: 'orders', label: 'Open Orders', count: ordersCount },
-    { id: 'subaccounts', label: 'Sub-Accounts & Vaults', count: subVaultCount },
+    { id: 'activity', label: 'Transaksi & Transfer Hari Ini', count: activityCount },
+    { id: 'subaccounts', label: 'Sub-Accounts', count: subVaultCount },
   ];
 
   return (
     <section
-      aria-label="Panel Detail Posisi, Saldo & Order"
-      className="rounded-[16px] bg-[#0E1116] border border-white/[0.07] overflow-hidden"
+      aria-label="Panel Detail Posisi, Saldo, Order dan Aktivitas"
+      className="flex flex-col min-w-0"
     >
-      {/* 52px Tab Bar with surgical #D4F63D active underline */}
-      <div className="min-h-[52px] px-6 border-b border-white/[0.04] flex flex-wrap items-center justify-between gap-4">
-        <div role="tablist" className="flex items-center gap-6 overflow-x-auto">
-          {tabs.map((tab) => {
-            const isActive = tab.id === activeTab;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                type="button"
-                aria-selected={isActive}
-                onClick={() => onChangeTab(tab.id)}
-                className={`relative h-[52px] inline-flex items-center gap-2 text-[13px] transition-colors cursor-pointer shrink-0 ${
-                  isActive
-                    ? 'font-semibold text-[#F5F7FA]'
-                    : 'font-normal text-[#6E7785] hover:text-[#E5E7EB]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.count !== null ? (
-                  <span
-                    className={`tabular-nums-strict text-[12px] ${
-                      isActive ? 'text-[#8B94A3]' : 'text-[#5A6372]'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                ) : null}
-                {isActive ? (
-                  <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#D4F63D] rounded-full" />
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Contextual Right Metadata / Filter (Frame 1 v2 & Frame 2) */}
-        <div className="flex items-center gap-3 text-[11px] text-[#5A6372]">
-          {activeTab === 'perp' ? (
-            <span>Lazy-loaded · Mark = posVal / |szi|</span>
-          ) : activeTab === 'spot' ? (
-            <span>Pemetaan ticker spotMeta · Estimasi via allMids</span>
-          ) : activeTab === 'orders' ? (
-            <div className="flex items-center gap-2">
-              {(['ALL', 'PERP', 'SPOT'] as const).map((opt) => (
+      {/* Inline Header with Tabs + Contextual Right Filter */}
+      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0 max-w-full overflow-x-auto">
+          <span className="hidden sm:flex w-8 h-8 rounded-[7px] bg-surface-elevated border border-border-default items-center justify-center shrink-0">
+            <Layers className="w-4 h-4 text-accent-brand" aria-hidden="true" />
+          </span>
+          <div role="tablist" className="flex items-center gap-1 rounded-[7px] bg-surface-input border border-border-default p-0.5">
+            {tabs.map((tab) => {
+              const isActive = tab.id === activeTab;
+              return (
                 <button
-                  key={opt}
+                  key={tab.id}
+                  role="tab"
                   type="button"
-                  onClick={() => setOrderFilter(opt)}
-                  className={`px-2.5 py-1 rounded-[6px] text-[11px] transition-colors cursor-pointer ${
-                    orderFilter === opt
-                      ? 'bg-[#161B22] text-[#F5F7FA] font-semibold'
-                      : 'text-[#6E7785] hover:text-[#E5E7EB]'
+                  aria-selected={isActive}
+                  onClick={() => onChangeTab(tab.id)}
+                  className={`h-[28px] px-2.5 rounded-[5px] inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-surface-elevated text-text-primary font-semibold border border-border-default'
+                      : 'text-text-muted hover:text-text-primary border border-transparent'
                   }`}
                 >
-                  {opt === 'ALL' ? 'All' : opt === 'PERP' ? 'Perp' : 'Spot'}
+                  <span>{tab.label}</span>
+                  {tab.count !== null ? (
+                    <span
+                      className={`num-mono text-[10.5px] ${
+                        isActive ? 'text-accent-brand font-semibold' : 'text-text-dim'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  ) : null}
                 </button>
-              ))}
-              {ordersCount !== null ? (
-                <span className="pl-1 tabular-nums-strict">· {ordersCount} order aktif</span>
-              ) : null}
-            </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Contextual Right Controls */}
+        <div className="flex items-center gap-2 text-[11px] text-text-muted">
+          {activeTab === 'orders' ? (
+            <SegmentedControl
+              options={ORDER_FILTER_OPTIONS}
+              value={orderFilter}
+              onChange={setOrderFilter}
+              ariaLabel="Filter market open orders"
+              size="xs"
+            />
+          ) : activeTab === 'activity' ? (
+            <SegmentedControl
+              options={ACTIVITY_SUB_OPTIONS}
+              value={activitySubView}
+              onChange={setActivitySubView}
+              ariaLabel="Filter tampilan aktivitas hari ini"
+              size="xs"
+              accentActive
+            />
+          ) : activeTab === 'perp' ? (
+            <span className="hidden sm:inline num-mono">Mark = posVal / |szi| · Live Est.</span>
+          ) : activeTab === 'spot' ? (
+            <span className="hidden sm:inline">spotMeta · Estimasi via allMids</span>
           ) : (
-            <span>
+            <span className="hidden sm:inline">
               {subAccountsTab.status === 'loaded'
-                ? `${subAccountsTab.data.subAccounts.length} sub-account · ${subAccountsTab.data.vaults.length} vault`
-                : 'Lazy-loaded saat tab dibuka'}
+                ? `${subAccountsTab.data.subAccounts.length} sub · ${subAccountsTab.data.vaults.length} vault`
+                : 'Lazy-loaded'}
             </span>
           )}
         </div>
       </div>
 
-      {/* Tab Panel Body */}
-      <div className="pb-2">
+      {/* Active Tab Content */}
+      <div className="min-w-0">
         {activeTab === 'perp' ? (
           <PerpPositionsTable
             positions={positions}
@@ -163,6 +204,35 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
             hideBalances={hideBalances}
             onRetry={() => onRetryTab('orders')}
           />
+        ) : activeTab === 'activity' ? (
+          <div
+            className={
+              activitySubView === 'both'
+                ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.08]'
+                : ''
+            }
+          >
+            {activitySubView !== 'transfers' ? (
+              <TodayFillsPanel
+                walletAddress={walletAddress}
+                todayFills={todayFills}
+                spotLookup={spotLookup}
+                allMids={allMids}
+                startOfTodayWibMs={startOfTodayWibMs}
+                netSpotFlow={netSpotFlow}
+                hideBalances={hideBalances}
+              />
+            ) : null}
+            {activitySubView !== 'fills' ? (
+              <div id="today-transfers-panel" className="scroll-mt-16">
+                <TodayTransfersPanel
+                  transfers={todayTransfers}
+                  hideBalances={hideBalances}
+                  onMonitorAddress={onMonitorAddress}
+                />
+              </div>
+            ) : null}
+          </div>
         ) : (
           <SubAccountsVaultsTab
             tabState={subAccountsTab}

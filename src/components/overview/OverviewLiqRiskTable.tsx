@@ -4,6 +4,7 @@ import { selectLiquidationRiskPositions } from '../../domain';
 import type { WalletSnapshotRecord, WatchlistWalletRecord } from '../../db/trackerDb';
 import { useLiveMidsForCoins } from '../../store/liveMidsStore';
 import { formatCompactUsd, formatPrice, shortenAddress } from '../../utils/format';
+import { StatusBadge } from '../ui/Primitives';
 
 interface OverviewLiqRiskTableProps {
   wallets: readonly WatchlistWalletRecord[];
@@ -14,9 +15,8 @@ interface OverviewLiqRiskTableProps {
 }
 
 /**
- * Block 3 of Overview Page:
- * Borderless cross-wallet table of Perp positions nearing liquidation (`High < 5%` by default,
- * with optional toggle to include `Med 5%–10%`). Clicking any row opens that wallet's Perp tab.
+ * Embedded borderless Liquidation Risk table for Row 3 Tab 2 (`Risiko Likuidasi`).
+ * Subscribes granularly via `useLiveMidsForCoins(..., 1_000)` only to held Perp coins.
  */
 export function OverviewLiqRiskTable({
   wallets,
@@ -52,37 +52,29 @@ export function OverviewLiqRiskTable({
   );
 
   return (
-    <section
-      id="overview-liq-risk"
-      aria-label="Daftar Posisi Berisiko Likuidasi"
-      className="rounded-[16px] bg-[#0E1116] border border-white/[0.07] px-6 py-5 space-y-3"
-    >
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <h2 className="text-[15px] font-semibold text-[#F5F7FA] tracking-[-0.005em]">
-            Posisi Berisiko Likuidasi
-          </h2>
-          <span className="text-[11.5px] text-[#6E7785] tabular-nums-strict">
-            · {includeMediumRisk ? 'High (< 5%) & Med (5%–10%)' : 'High (< 5%)'} ·{' '}
-            {riskyPositions.length} posisi
-          </span>
-        </div>
+    <div id="overview-liq-risk" aria-label="Daftar Posisi Berisiko Likuidasi">
+      {/* Inline Sub-Toolbar */}
+      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5">
+        <span className="text-[11.5px] text-text-muted num-mono">
+          {includeMediumRisk ? 'High (< 5%) & Med (5%–10%)' : 'High (< 5%)'} ·{' '}
+          {riskyPositions.length} posisi ditemukan
+        </span>
 
         <button
           type="button"
           role="switch"
           aria-checked={includeMediumRisk}
           onClick={() => setIncludeMediumRisk((prev) => !prev)}
-          className={`h-[28px] px-2.5 rounded-[7px] border inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+          className={`h-[26px] px-2.5 rounded-[6px] border inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
             includeMediumRisk
-              ? 'bg-[#161B22] border-[#EAB308]/35 text-[#FEF08A]'
-              : 'bg-transparent border-white/[0.08] text-[#8B94A3] hover:text-[#F5F7FA] hover:bg-white/[0.03]'
+              ? 'bg-[#221A0E] border-[#E5A93B]/40 text-[#FDE68A]'
+              : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
           }`}
         >
           <span
+            aria-hidden="true"
             className={`w-1.5 h-1.5 rounded-full ${
-              includeMediumRisk ? 'bg-[#EAB308]' : 'bg-[#5A6372]'
+              includeMediumRisk ? 'bg-risk-med' : 'bg-text-dim'
             }`}
           />
           <span>Tampilkan Med (5%–10%)</span>
@@ -90,149 +82,194 @@ export function OverviewLiqRiskTable({
       </div>
 
       {riskyPositions.length === 0 ? (
-        <div className="py-10 text-center space-y-2">
-          <div className="w-10 h-10 rounded-full bg-[rgba(34,197,94,0.09)] mx-auto flex items-center justify-center text-[#22C55E]">
-            <ShieldCheck className="w-5 h-5" />
+        <div className="px-5 py-12 text-center space-y-2">
+          <div className="w-9 h-9 rounded-[8px] bg-[rgba(46,184,114,0.10)] border border-perp-long/25 mx-auto flex items-center justify-center text-perp-long">
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
           </div>
-          <p className="text-[13px] font-medium text-[#E5E7EB]">
+          <p className="text-[13px] font-medium text-text-body">
             Tidak ada posisi berisiko likuidasi saat ini
           </p>
-          <p className="text-[11.5px] text-[#5A6372]">
+          <p className="text-[11.5px] text-text-muted max-w-[420px] mx-auto">
             {includeMediumRisk
               ? 'Seluruh posisi Perp lintas watchlist berada pada jarak aman (≥ 10% dari harga likuidasi).'
               : 'Seluruh posisi Perp lintas watchlist memiliki jarak ≥ 5% dari harga likuidasi.'}
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] border-collapse">
-            <thead>
-              <tr className="h-[36px] border-b border-white/[0.04] text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-                <th className="pr-3 text-left">WALLET</th>
-                <th className="px-3 text-left">KOIN &amp; ARAH</th>
-                <th className="px-3 text-right">SIZE USD</th>
-                <th className="px-3 text-right">MARK / LIQ. PRICE</th>
-                <th className="px-3 text-right">JARAK &amp; RISIKO</th>
-                <th className="pl-3 text-right">UPNL (EST.)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.04]">
-              {riskyPositions.map((pos) => {
-                const isHigh = pos.risk === 'HIGH';
-                const dangerFillPct = Math.max(
-                  12,
-                  Math.min(100, Math.round((1 - Math.min(pos.distancePct, 10) / 10) * 100)),
-                );
+        <>
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full min-w-[680px] border-collapse">
+              <thead>
+                <tr className="h-[36px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+                  <th className="pl-5 pr-3 text-left">Wallet</th>
+                  <th className="px-3 text-left">Koin &amp; Arah</th>
+                  <th className="px-3 text-right">Size USD</th>
+                  <th className="px-3 text-right">Mark / Liq. Price</th>
+                  <th className="px-3 text-right">Jarak &amp; Risiko</th>
+                  <th className="pl-3 pr-5 text-right">uPnL (Est.)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05]">
+                {riskyPositions.map((pos) => {
+                  const isHigh = pos.risk === 'HIGH';
+                  const dangerFillPct = Math.max(
+                    12,
+                    Math.min(100, Math.round((1 - Math.min(pos.distancePct, 10) / 10) * 100)),
+                  );
+                  return (
+                    <tr
+                      key={`${pos.walletAddress}:${pos.coin}`}
+                      tabIndex={0}
+                      onClick={() => onSelectWalletPerp(pos.walletAddress)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectWalletPerp(pos.walletAddress);
+                        }
+                      }}
+                      className="h-[52px] hover:bg-white/[0.025] focus:bg-white/[0.04] transition-colors cursor-pointer"
+                    >
+                      <td className="pl-5 pr-3 align-middle">
+                        <div className="text-[12.5px] font-semibold text-text-primary truncate max-w-[175px]">
+                          {pos.walletLabel}
+                        </div>
+                        <div className="text-[10.5px] text-text-muted num-mono">
+                          {shortenAddress(pos.walletAddress)}
+                        </div>
+                      </td>
 
-                return (
-                  <tr
-                    key={`${pos.walletAddress}:${pos.coin}`}
-                    tabIndex={0}
-                    onClick={() => onSelectWalletPerp(pos.walletAddress)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onSelectWalletPerp(pos.walletAddress);
-                      }
-                    }}
-                    className="h-[56px] hover:bg-white/[0.025] focus:bg-white/[0.03] focus:outline-none transition-colors cursor-pointer"
-                  >
-                    {/* WALLET */}
-                    <td className="pr-3 align-middle">
-                      <div className="text-[13px] font-semibold text-[#F5F7FA] truncate max-w-[190px]">
-                        {pos.walletLabel}
-                      </div>
-                      <div className="text-[11px] text-[#5A6372] tabular-nums-strict">
-                        {shortenAddress(pos.walletAddress)}
-                      </div>
-                    </td>
+                      <td className="px-3 align-middle">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13px] font-semibold text-text-primary">
+                            {pos.ticker}
+                          </span>
+                          <StatusBadge
+                            tone={pos.direction === 'LONG' ? 'long' : 'short'}
+                            className="text-[9.5px] uppercase px-1.5 py-0 rounded-[4px] num-mono"
+                          >
+                            {pos.direction} {pos.leverageValue}x
+                          </StatusBadge>
+                          {pos.hip3Badge ? (
+                            <span className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(167,139,250,0.13)] text-hip3 text-[9.5px] font-semibold">
+                              {pos.hip3Badge}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
 
-                    {/* KOIN & ARAH */}
-                    <td className="px-3 align-middle">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[13px] font-semibold text-[#F5F7FA]">
+                      <td className="px-3 text-right align-middle num-mono">
+                        <span className="text-[12.5px] font-semibold text-text-primary">
+                          {formatCompactUsd(pos.positionValueUsd, { hideBalances })}
+                        </span>
+                      </td>
+
+                      <td className="px-3 text-right align-middle num-mono">
+                        <div className="text-[12px] text-text-body">
+                          {formatPrice(pos.markPx)}
+                        </div>
+                        <div className="text-[10.5px] text-perp-short/90">
+                          Liq {formatPrice(pos.liquidationPx)}
+                        </div>
+                      </td>
+
+                      <td className="px-3 text-right align-middle num-mono">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <div className="w-[52px] h-[5px] rounded-full bg-surface-elevated overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                isHigh ? 'bg-risk-high' : 'bg-risk-med'
+                              }`}
+                              style={{ width: `${dangerFillPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[11.5px] text-text-body w-[40px] text-right">
+                            {pos.distanceDisplay}
+                          </span>
+                          <StatusBadge
+                            tone={isHigh ? 'short' : 'provisional'}
+                            className="text-[9.5px] uppercase px-1.5 py-0 rounded-[4px]"
+                          >
+                            {pos.riskLabel}
+                          </StatusBadge>
+                        </div>
+                      </td>
+
+                      <td className="pl-3 pr-5 text-right align-middle num-mono">
+                        <span
+                          className={`text-[12.5px] font-semibold ${
+                            pos.unrealizedPnlUsd >= 0 ? 'text-perp-long' : 'text-perp-short'
+                          }`}
+                        >
+                          {formatCompactUsd(pos.unrealizedPnlUsd, {
+                            signed: true,
+                            hideBalances,
+                          })}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Stacked Rows (< md) */}
+          <div className="md:hidden divide-y divide-white/[0.05]">
+            {riskyPositions.map((pos) => {
+              const isHigh = pos.risk === 'HIGH';
+              return (
+                <button
+                  key={`mob:${pos.walletAddress}:${pos.coin}`}
+                  type="button"
+                  onClick={() => onSelectWalletPerp(pos.walletAddress)}
+                  className="w-full text-left px-4 py-3 space-y-1.5 hover:bg-white/[0.025] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[13px] font-semibold text-text-primary">
                           {pos.ticker}
                         </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.04em] ${
-                            pos.direction === 'LONG'
-                              ? 'bg-[rgba(34,197,94,0.12)] text-[#22C55E]'
-                              : 'bg-[rgba(239,68,68,0.12)] text-[#EF4444]'
-                          }`}
+                        <StatusBadge
+                          tone={pos.direction === 'LONG' ? 'long' : 'short'}
+                          className="text-[9.5px] px-1.5 py-0 num-mono"
                         >
                           {pos.direction} {pos.leverageValue}x
-                        </span>
-                        {pos.hip3Badge ? (
-                          <span className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(196,181,253,0.12)] text-[#C4B5FD] text-[9.5px] font-semibold">
-                            {pos.hip3Badge}
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-
-                    {/* SIZE USD */}
-                    <td className="px-3 text-right align-middle tabular-nums-strict">
-                      <span className="text-[13px] font-semibold text-[#F5F7FA]">
-                        {formatCompactUsd(pos.positionValueUsd, { hideBalances })}
-                      </span>
-                    </td>
-
-                    {/* MARK / LIQ PRICE */}
-                    <td className="px-3 text-right align-middle tabular-nums-strict">
-                      <div className="text-[12.5px] text-[#E5E7EB]">
-                        {formatPrice(pos.markPx)}
-                      </div>
-                      <div className="text-[11px] text-[#EF4444]/90">
-                        Liq {formatPrice(pos.liquidationPx)}
-                      </div>
-                    </td>
-
-                    {/* JARAK & RISIKO */}
-                    <td className="px-3 text-right align-middle tabular-nums-strict">
-                      <div className="inline-flex items-center justify-end gap-2">
-                        <div className="w-[56px] h-[5px] rounded-full bg-white/[0.06] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              isHigh ? 'bg-[#EF4444]' : 'bg-[#EAB308]'
-                            }`}
-                            style={{ width: `${dangerFillPct}%` }}
-                          />
-                        </div>
-                        <span className="text-[12px] text-[#E5E7EB] w-[42px] text-right">
-                          {pos.distanceDisplay}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.04em] ${
-                            isHigh
-                              ? 'bg-[rgba(239,68,68,0.14)] text-[#EF4444]'
-                              : 'bg-[rgba(234,179,8,0.14)] text-[#EAB308]'
-                          }`}
+                        </StatusBadge>
+                        <StatusBadge
+                          tone={isHigh ? 'short' : 'provisional'}
+                          className="text-[9.5px] px-1.5 py-0"
                         >
-                          {pos.riskLabel}
-                        </span>
+                          {pos.riskLabel} · {pos.distanceDisplay}
+                        </StatusBadge>
                       </div>
-                    </td>
-
-                    {/* UPNL (EST.) */}
-                    <td className="pl-3 text-right align-middle tabular-nums-strict">
-                      <span
-                        className={`text-[13px] font-semibold ${
-                          pos.unrealizedPnlUsd >= 0 ? 'text-[#22C55E]' : 'text-[#EF4444]'
+                      <div className="text-[11px] text-text-secondary truncate mt-0.5">
+                        {pos.walletLabel}
+                      </div>
+                    </div>
+                    <div className="text-right num-mono shrink-0">
+                      <div className="text-[12.5px] font-semibold text-text-primary">
+                        {formatCompactUsd(pos.positionValueUsd, { hideBalances })}
+                      </div>
+                      <div
+                        className={`text-[11px] font-semibold ${
+                          pos.unrealizedPnlUsd >= 0 ? 'text-perp-long' : 'text-perp-short'
                         }`}
                       >
-                        {formatCompactUsd(pos.unrealizedPnlUsd, {
-                          signed: true,
-                          hideBalances,
-                        })}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                        {formatCompactUsd(pos.unrealizedPnlUsd, { signed: true, hideBalances })}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-[10.5px] text-text-muted num-mono">
+                    Mark {formatPrice(pos.markPx)} ·{' '}
+                    <span className="text-perp-short">Liq {formatPrice(pos.liquidationPx)}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
-    </section>
+    </div>
   );
 }

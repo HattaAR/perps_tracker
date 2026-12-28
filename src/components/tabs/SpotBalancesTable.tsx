@@ -33,10 +33,8 @@ function getSpotSubtitle(
 
   const token = spotLookup?.tokenByIndex.get(tokenIndex);
   const pairs = spotLookup?.pairsByBaseTokenIndex.get(tokenIndex) ?? [];
-  const primaryPair =
-    pairs.find((p) => p.quote.index === 0) ?? pairs[0] ?? null;
+  const primaryPair = pairs.find((p) => p.quote.index === 0) ?? pairs[0] ?? null;
 
-  // Strictly use normal pair name (e.g. PURR/USDC, NEVER #0) so it never collides with OUTCOME
   const pairLabel = primaryPair ? primaryPair.pairName : null;
   const fullName = token?.fullName?.trim();
 
@@ -69,135 +67,138 @@ export function SpotBalancesTable({
 
   const liveMids = useLiveMidsForCoins(watchedSpotKeys, 0);
 
-  // Recompute live Spot USD values & uPnL via `b.token` index lookup when live `allMids` ticks arrive
-  const { nonZeroBalances, totalUsd, stableUsd, nonStableUsd, nonStableUPnlSum, hasAnyNonStableUPnl } =
-    useMemo(() => {
-      const hasLiveMids = Object.keys(liveMids).length > 0 && spotLookup !== null;
-      const midsRecord: Record<string, string> = hasLiveMids ? { ...liveMids } : {};
+  const {
+    nonZeroBalances,
+    totalUsd,
+    stableUsd,
+    nonStableUsd,
+    nonStableUPnlSum,
+    hasAnyNonStableUPnl,
+  } = useMemo(() => {
+    const hasLiveMids = Object.keys(liveMids).length > 0 && spotLookup !== null;
+    const midsRecord: Record<string, string> = hasLiveMids ? { ...liveMids } : {};
 
-      let total = 0;
-      let stable = 0;
-      let nonStable = 0;
-      let uPnlSum = 0;
-      let anyUPnl = false;
+    let total = 0;
+    let stable = 0;
+    let nonStable = 0;
+    let uPnlSum = 0;
+    let anyUPnl = false;
 
-      const list = spotSummary.balances
-        .filter((b) => b.total > 1e-8)
-        .map((bal) => {
-          if (!hasLiveMids || bal.isStablecoin || !spotLookup) {
-            total += bal.valueUsd;
-            if (bal.isStablecoin) stable += bal.valueUsd;
-            else {
-              nonStable += bal.valueUsd;
-              if (bal.unrealizedPnlUsd !== null) {
-                uPnlSum += bal.unrealizedPnlUsd;
-                anyUPnl = true;
-              }
+    const list = spotSummary.balances
+      .filter((b) => b.total > 1e-8)
+      .map((bal) => {
+        if (!hasLiveMids || bal.isStablecoin || !spotLookup) {
+          total += bal.valueUsd;
+          if (bal.isStablecoin) stable += bal.valueUsd;
+          else {
+            nonStable += bal.valueUsd;
+            if (bal.unrealizedPnlUsd !== null) {
+              uPnlSum += bal.unrealizedPnlUsd;
+              anyUPnl = true;
             }
-            return bal;
           }
+          return bal;
+        }
 
-          const resolved = resolveTokenUsdPrice(bal.tokenIndex, spotLookup, midsRecord);
-          const priceUsd = !resolved.unpriced && resolved.priceUsd > 0 ? resolved.priceUsd : bal.priceUsd;
-          const unpriced = resolved.unpriced && bal.unpriced;
-          const valueUsd = bal.total * priceUsd;
-          const unrealizedPnlUsd =
-            bal.entryNtlUsd !== null && !unpriced ? valueUsd - bal.entryNtlUsd : bal.unrealizedPnlUsd;
-          const unrealizedPnlPct =
-            unrealizedPnlUsd !== null && bal.entryNtlUsd !== null && bal.entryNtlUsd > 0
-              ? (unrealizedPnlUsd / bal.entryNtlUsd) * 100
-              : bal.unrealizedPnlPct;
+        const resolved = resolveTokenUsdPrice(bal.tokenIndex, spotLookup, midsRecord);
+        const priceUsd =
+          !resolved.unpriced && resolved.priceUsd > 0 ? resolved.priceUsd : bal.priceUsd;
+        const unpriced = resolved.unpriced && bal.unpriced;
+        const valueUsd = bal.total * priceUsd;
+        const unrealizedPnlUsd =
+          bal.entryNtlUsd !== null && !unpriced
+            ? valueUsd - bal.entryNtlUsd
+            : bal.unrealizedPnlUsd;
+        const unrealizedPnlPct =
+          unrealizedPnlUsd !== null && bal.entryNtlUsd !== null && bal.entryNtlUsd > 0
+            ? (unrealizedPnlUsd / bal.entryNtlUsd) * 100
+            : bal.unrealizedPnlPct;
 
-          total += valueUsd;
-          nonStable += valueUsd;
-          if (unrealizedPnlUsd !== null) {
-            uPnlSum += unrealizedPnlUsd;
-            anyUPnl = true;
-          }
+        total += valueUsd;
+        nonStable += valueUsd;
+        if (unrealizedPnlUsd !== null) {
+          uPnlSum += unrealizedPnlUsd;
+          anyUPnl = true;
+        }
 
-          return {
-            ...bal,
-            priceUsd,
-            unpriced,
-            valueUsd,
-            unrealizedPnlUsd,
-            unrealizedPnlPct,
-          };
-        })
-        .sort((a, b) => b.valueUsd - a.valueUsd);
+        return {
+          ...bal,
+          priceUsd,
+          unpriced,
+          valueUsd,
+          unrealizedPnlUsd,
+          unrealizedPnlPct,
+        };
+      })
+      .sort((a, b) => b.valueUsd - a.valueUsd);
 
-      return {
-        nonZeroBalances: list,
-        totalUsd: total,
-        stableUsd: stable,
-        nonStableUsd: nonStable,
-        nonStableUPnlSum: uPnlSum,
-        hasAnyNonStableUPnl: anyUPnl,
-      };
-    }, [spotSummary.balances, spotLookup, liveMids]);
+    return {
+      nonZeroBalances: list,
+      totalUsd: total,
+      stableUsd: stable,
+      nonStableUsd: nonStable,
+      nonStableUPnlSum: uPnlSum,
+      hasAnyNonStableUPnl: anyUPnl,
+    };
+  }, [spotSummary.balances, spotLookup, liveMids]);
 
   const stablePct = totalUsd > 0 ? (stableUsd / totalUsd) * 100 : 0;
   const nonStablePct = totalUsd > 0 ? (nonStableUsd / totalUsd) * 100 : 0;
 
   return (
     <div>
-      {/* Top Spot Holdings Summary Strip (Frame 2 Panel A) */}
-      <div className="ambient-glow-spot px-6 py-[18px] border-b border-white/[0.04] flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E7785]">
-            TOTAL SPOT HOLDINGS
-          </div>
-          <div className="text-[28px] leading-[34px] font-semibold text-[#F5F7FA]">
+      {/* Top Spot Summary Bar */}
+      <div className="px-4 sm:px-5 py-3.5 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3">
+          <span className="text-[11px] font-medium text-text-muted">Total Spot</span>
+          <span className="text-[20px] leading-[24px] font-bold text-text-primary">
             <HeroNumber value={totalUsd} hideBalances={hideBalances} />
-          </div>
+          </span>
         </div>
 
-        <div className="text-right space-y-1">
-          <div className="text-[12px] font-semibold text-[#E5E7EB] tabular-nums-strict">
-            Kas Stablecoin {formatCompactUsd(stableUsd, { hideBalances })} (
-            {stablePct.toFixed(1)}%) · Non-Stablecoin{' '}
-            {formatCompactUsd(nonStableUsd, { hideBalances })} (
+        <div className="text-right space-y-0.5 text-[11px] num-mono">
+          <div className="text-text-body">
+            Kas Stablecoin {formatCompactUsd(stableUsd, { hideBalances })} ({stablePct.toFixed(1)}%)
+            {' · '}Non-Stablecoin {formatCompactUsd(nonStableUsd, { hideBalances })} (
             {nonStablePct.toFixed(1)}%)
           </div>
-          <div className="text-[11px] text-[#5A6372] tabular-nums-strict">
+          <div className="text-text-muted font-sans">
             Stablecoin dikecualikan dari Net Spot Flow
             {hasAnyNonStableUPnl ? (
-              <>
+              <span className="num-mono">
                 {' '}
-                · uPnL Spot Non-Stablecoin{' '}
-                <span className={nonStableUPnlSum >= 0 ? 'text-[#22C55E]' : 'text-[#EF4444]'}>
+                · uPnL{' '}
+                <span className={nonStableUPnlSum >= 0 ? 'text-perp-long' : 'text-perp-short'}>
                   {formatCompactUsd(nonStableUPnlSum, { signed: true, hideBalances })} Est.
                 </span>
-              </>
+              </span>
             ) : null}
           </div>
         </div>
       </div>
 
       {nonZeroBalances.length === 0 ? (
-        <div className="px-6 py-12 text-center space-y-1.5">
-          <p className="text-[13.5px] font-medium text-[#E5E7EB]">
-            Tidak ada saldo Spot aktif
-          </p>
-          <p className="text-[12px] text-[#5A6372]">
+        <div className="px-5 py-12 text-center space-y-1.5">
+          <p className="text-[13px] font-medium text-text-body">Tidak ada saldo Spot aktif</p>
+          <p className="text-[11.5px] text-text-muted">
             Wallet ini tidak memegang saldo token Spot di atas 0.
           </p>
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] border-collapse">
+          <table className="w-full min-w-[820px] border-collapse">
             <thead>
-              <tr className="h-[40px] border-b border-white/[0.04] text-[10px] font-semibold uppercase tracking-[0.05em] text-[#5A6372]">
-                <th className="pl-6 pr-2 text-left">TOKEN</th>
-                <th className="px-2 text-right">TOTAL</th>
-                <th className="px-2 text-right">HOLD</th>
-                <th className="px-2 text-right">ESTIMASI USD</th>
-                <th className="px-2 text-right">MODAL (ENTRY NTL)</th>
-                <th className="px-2 text-right">AVG ENTRY</th>
-                <th className="pl-2 pr-6 text-right">ESTIMASI UPNL</th>
+              <tr className="h-[36px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
+                <th className="pl-5 pr-2 text-left">Token</th>
+                <th className="px-2 text-right">Total</th>
+                <th className="px-2 text-right">Hold</th>
+                <th className="px-2 text-right">Estimasi USD</th>
+                <th className="px-2 text-right">Modal (Entry Ntl)</th>
+                <th className="px-2 text-right">Avg Entry</th>
+                <th className="pl-2 pr-5 text-right">Estimasi uPnL</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.04]">
+            <tbody className="divide-y divide-white/[0.05]">
               {nonZeroBalances.map((bal) => {
                 const subtitle = getSpotSubtitle(
                   bal.tokenIndex,
@@ -211,72 +212,72 @@ export function SpotBalancesTable({
                 return (
                   <tr
                     key={`${bal.tokenIndex}:${bal.coin}`}
-                    className="h-[56px] hover:bg-white/[0.02] transition-colors"
+                    className="h-[54px] hover:bg-white/[0.025] transition-colors"
                   >
-                    <td className="pl-6 pr-2 align-middle">
+                    <td className="pl-5 pr-2 align-middle">
                       <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-semibold text-[#F5F7FA]">
+                        <span className="text-[13px] font-semibold text-text-primary">
                           {bal.symbol}
                         </span>
                         {bal.isStablecoin ? (
-                          <span className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.05] text-[#8B94A3] text-[9.5px] font-medium">
+                          <span className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.05] text-text-secondary text-[9.5px] font-medium">
                             Stablecoin
                           </span>
                         ) : null}
                       </div>
-                      <div className="text-[11px] text-[#5A6372]">{subtitle}</div>
+                      <div className="text-[10.5px] text-text-muted">{subtitle}</div>
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] font-semibold text-[#F5F7FA]">
+                    <td className="px-2 text-right align-middle num-mono text-[12.5px] font-semibold text-text-primary">
                       {hideBalances ? '••••' : formatSize(bal.total)}
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] text-[#8B94A3]">
+                    <td className="px-2 text-right align-middle num-mono text-[12.5px] text-text-secondary">
                       {hideBalances ? '••••' : formatSize(bal.hold)}
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] font-semibold text-[#F5F7FA]">
+                    <td className="px-2 text-right align-middle num-mono text-[12.5px] font-semibold text-text-primary">
                       {bal.unpriced ? (
-                        <span className="text-[#5A6372] font-normal">Unpriced</span>
+                        <span className="text-text-dim font-normal font-sans">Unpriced</span>
                       ) : (
                         formatUsd(bal.valueUsd, { hideBalances })
                       )}
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] text-[#8B94A3]">
+                    <td className="px-2 text-right align-middle num-mono text-[12.5px] text-text-secondary">
                       {bal.isStablecoin || bal.entryNtlUsd === null ? (
-                        <span className="text-[#5A6372]">—</span>
+                        <span className="text-text-dim">—</span>
                       ) : (
                         formatUsd(bal.entryNtlUsd, { hideBalances })
                       )}
                     </td>
 
-                    <td className="px-2 text-right align-middle tabular-nums-strict text-[13px] text-[#8B94A3]">
+                    <td className="px-2 text-right align-middle num-mono text-[12.5px] text-text-secondary">
                       {bal.isStablecoin || bal.avgBuyPxUsd === null ? (
-                        <span className="text-[#5A6372]">—</span>
+                        <span className="text-text-dim">—</span>
                       ) : (
                         formatPrice(bal.avgBuyPxUsd)
                       )}
                     </td>
 
-                    <td className="pl-2 pr-6 text-right align-middle tabular-nums-strict">
+                    <td className="pl-2 pr-5 text-right align-middle num-mono">
                       {hasUPnl && bal.unrealizedPnlUsd !== null ? (
                         <div>
                           <div
-                            className={`text-[13px] font-semibold ${
-                              isUpnlPos ? 'text-[#22C55E]' : 'text-[#EF4444]'
+                            className={`text-[12.5px] font-semibold ${
+                              isUpnlPos ? 'text-perp-long' : 'text-perp-short'
                             }`}
                           >
                             {formatUsd(bal.unrealizedPnlUsd, { signed: true, hideBalances })}
                           </div>
                           {bal.unrealizedPnlPct !== null ? (
-                            <div className="text-[11px] text-[#6E7785]">
+                            <div className="text-[10.5px] text-text-muted">
                               {formatPct(bal.unrealizedPnlPct)} · Est.
                             </div>
                           ) : null}
                         </div>
                       ) : (
-                        <span className="text-[13px] text-[#5A6372]">—</span>
+                        <span className="text-[12.5px] text-text-dim">—</span>
                       )}
                     </td>
                   </tr>
