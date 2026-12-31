@@ -8,9 +8,22 @@ import {
   type WatchlistWalletRecord,
 } from '../db/trackerDb';
 import {
+  createWalletCategoryId,
+  DEFAULT_WALLET_CATEGORY_COLOR,
+  isWalletCategoryColor,
+  normalizeCategoryIds,
+  type WalletCategory,
+  type WalletCategoryColor,
+} from '../domain/categories';
+import type {
+  ActivityFeedSortMode,
+  LiquidationRiskSortMode,
+} from '../domain/overview';
+import {
   importWatchlistJsonToDb,
   serializeWatchlistExportJson,
   type WatchlistImportMode,
+  type WatchlistImportOptions,
   type WatchlistImportResult,
 } from '../services/watchlistBackup';
 import type {
@@ -24,6 +37,15 @@ export type WatchlistSortKey = 'accountValue' | 'uPnl' | 'marginUsed' | 'lastAct
 export type WatchlistSortDirection = 'desc' | 'asc';
 export type WatchlistMarketFilter = 'ALL' | 'PERP' | 'SPOT';
 export type WatchlistPortfolioPeriod = 'day' | 'week' | 'month' | 'allTime';
+
+/** Built-in section IDs (`ALL`, `PINNED`) or any user-created custom category ID. */
+export type WalletSectionId = 'ALL' | 'PINNED' | string;
+
+export interface SectionSortConfig {
+  sortBy: WatchlistSortKey;
+  sortDirection: WatchlistSortDirection;
+  pnlBasis: WatchlistPnlBasis;
+}
 
 export interface WatchlistUiPrefs {
   hideBalances: boolean;
@@ -45,10 +67,48 @@ export interface WatchlistUiPrefs {
   whaleThresholdUsd?: number;
   /** Persisted default Activity Feed minimum notional in USD (defaults to $10K). */
   feedMinNotionalUsd?: number;
+  /** Active section in `Daftar Wallet` (`ALL`, `PINNED`, or custom category ID). */
+  activeDirectorySection?: WalletSectionId;
+  /** Independent sort state stored per section ID (`ALL`, `PINNED`, and each custom category ID). */
+  sectionSorts?: Record<string, SectionSortConfig>;
+  /** Selected category filter on `Aktivitas & Risiko` (`ALL`, `PINNED`, or custom category ID). */
+  activityCategoryFilter?: WalletSectionId;
+  /** Sort order for `Feed Aktivitas` (`newest` | `largestUsd`). */
+  activityFeedSort?: ActivityFeedSortMode;
+  /** Sort order for `Radar Likuidasi` (`closestLiq` | `largestSize`). */
+  liqRiskSort?: LiquidationRiskSortMode;
+}
+
+export function getSectionSortConfig(
+  uiPrefs: WatchlistUiPrefs,
+  sectionId: WalletSectionId,
+): SectionSortConfig {
+  const saved = uiPrefs.sectionSorts?.[sectionId];
+  if (saved) {
+    return {
+      sortBy: saved.sortBy ?? 'accountValue',
+      sortDirection: saved.sortDirection ?? 'desc',
+      pnlBasis: saved.pnlBasis ?? 'activeUPnl',
+    };
+  }
+  if (sectionId === 'ALL') {
+    return {
+      sortBy: uiPrefs.sortBy ?? 'accountValue',
+      sortDirection: uiPrefs.watchlistSortDirection ?? 'desc',
+      pnlBasis: uiPrefs.watchlistPnlBasis ?? 'activeUPnl',
+    };
+  }
+  return {
+    sortBy: 'accountValue',
+    sortDirection: 'desc',
+    pnlBasis: 'activeUPnl',
+  };
 }
 
 export interface WatchlistStoreState {
   wallets: WatchlistWalletRecord[];
+  /** User-created dynamic categories (100% UI-driven, zero hardcoded defaults). */
+  categories: WalletCategory[];
   selectedAddress: string | null;
   uiPrefs: WatchlistUiPrefs;
   initializedFromSeed: boolean;
@@ -60,28 +120,63 @@ export interface WatchlistStoreState {
       label?: string;
       note?: string;
       tags?: string[];
+      categoryIds?: string[];
       pinned?: boolean;
     }>,
     db?: TrackerDatabase,
   ) => Promise<{ added: WatchlistWalletRecord[]; skipped: string[] }>;
   updateWallet: (
     address: string,
-    patch: Partial<Pick<WatchlistWalletRecord, 'label' | 'note' | 'tags' | 'pinned'>>,
+    patch: Partial<
+      Pick<WatchlistWalletRecord, 'label' | 'note' | 'tags' | 'categoryIds' | 'pinned'>
+    >,
     db?: TrackerDatabase,
   ) => Promise<void>;
   removeWallet: (address: string, db?: TrackerDatabase) => Promise<void>;
   togglePin: (address: string, db?: TrackerDatabase) => Promise<void>;
+  createCategory: (
+    input: {
+      name: string;
+      color?: WalletCategoryColor;
+      walletAddresses?: readonly string[];
+    },
+    db?: TrackerDatabase,
+  ) => Promise<WalletCategory | null>;
+  updateCategory: (
+    categoryId: string,
+    patch: {
+      name?: string;
+      color?: WalletCategoryColor;
+      walletAddresses?: readonly string[];
+    },
+    db?: TrackerDatabase,
+  ) => Promise<void>;
+  deleteCategory: (categoryId: string, db?: TrackerDatabase) => Promise<void>;
+  setWalletCategories: (
+    address: string,
+    categoryIds: readonly string[],
+    db?: TrackerDatabase,
+  ) => Promise<void>;
+  toggleWalletCategory: (
+    address: string,
+    categoryId: string,
+    db?: TrackerDatabase,
+  ) => Promise<void>;
+  setSectionSort: (sectionId: WalletSectionId, patch: Partial<SectionSortConfig>) => void;
   setUiPrefs: (patch: Partial<WatchlistUiPrefs>) => void;
   exportJson: () => string;
   importJson: (
     rawJson: string,
     mode: WatchlistImportMode,
     db?: TrackerDatabase,
+    options?: Pick<WatchlistImportOptions, 'updateExistingMetadata'>,
   ) => Promise<WatchlistImportResult>;
   hydrateFromDb: (db?: TrackerDatabase) => Promise<WatchlistWalletRecord[]>;
   syncWalletsToDb: (db?: TrackerDatabase) => Promise<void>;
   /** Synchronizes external Dexie/cross-tab watchlist changes into Zustand without writing back to Dexie. */
   syncWalletsFromExternal: (incoming: readonly WatchlistWalletRecord[]) => void;
+  /** Synchronizes external cross-tab category changes into Zustand. */
+  syncCategoriesFromExternal: (incoming: readonly WalletCategory[]) => void;
 }
 
 const DEFAULT_PINNED_META: Readonly<
@@ -153,6 +248,11 @@ export const DEFAULT_UI_PREFS: WatchlistUiPrefs = {
   excludeMarketMakers: true,
   whaleThresholdUsd: 10_000_000,
   feedMinNotionalUsd: 10_000,
+  activeDirectorySection: 'ALL',
+  sectionSorts: {},
+  activityCategoryFilter: 'ALL',
+  activityFeedSort: 'newest',
+  liqRiskSort: 'closestLiq',
 };
 
 const memoryFallbackMap = new Map<string, string>();
@@ -193,10 +293,24 @@ const safeStorage: StateStorage = {
 
 const initialSeedWallets = createSeedWatchlistRecords();
 
+function areStringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  const listA = a ?? [];
+  const listB = b ?? [];
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i++) {
+    if (listA[i] !== listB[i]) return false;
+  }
+  return true;
+}
+
 export const useWatchlistStore = create<WatchlistStoreState>()(
   persist(
     (set, get) => ({
       wallets: initialSeedWallets,
+      categories: [],
       selectedAddress: initialSeedWallets[0]?.address ?? null,
       uiPrefs: { ...DEFAULT_UI_PREFS },
       initializedFromSeed: true,
@@ -209,6 +323,7 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
 
       addWallets: async (entries, db = trackerDb) => {
         const current = get().wallets;
+        const validCatIds = new Set(get().categories.map((c) => c.id));
         const existingSet = new Set(current.map((w) => normalizeWalletAddress(w.address)));
         let nextSortOrder =
           current.length > 0 ? Math.max(...current.map((w) => w.sortOrder)) + 1 : 0;
@@ -226,11 +341,13 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
           }
           existingSet.add(normalized);
           const idxNum = String(current.length + added.length + 1).padStart(2, '0');
+          const categoryIds = normalizeCategoryIds(item.categoryIds, validCatIds);
           added.push({
             address: normalized,
             label: (item.label?.trim() || `Whale #${idxNum}`).slice(0, 80),
             note: (item.note ?? '').trim().slice(0, 300),
             tags: (item.tags ?? []).slice(0, 10).map((t) => t.trim().slice(0, 32)).filter(Boolean),
+            ...(categoryIds.length > 0 ? { categoryIds } : {}),
             pinned: Boolean(item.pinned),
             addedAt: now + i,
             sortOrder: nextSortOrder++,
@@ -253,6 +370,12 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
         const target = get().wallets.find((w) => w.address === normalized);
         if (!target) return;
 
+        const validCatIds = new Set(get().categories.map((c) => c.id));
+        const nextCategoryIds =
+          patch.categoryIds !== undefined
+            ? normalizeCategoryIds(patch.categoryIds, validCatIds)
+            : target.categoryIds;
+
         const updated: WatchlistWalletRecord = {
           ...target,
           label: patch.label !== undefined ? patch.label.trim().slice(0, 80) : target.label,
@@ -261,6 +384,7 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
             patch.tags !== undefined
               ? patch.tags.slice(0, 10).map((t) => t.trim().slice(0, 32)).filter(Boolean)
               : target.tags,
+          ...(nextCategoryIds !== undefined ? { categoryIds: nextCategoryIds } : {}),
           pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : target.pinned,
         };
 
@@ -293,15 +417,194 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
         await get().updateWallet(normalized, { pinned: !target.pinned }, db);
       },
 
+      createCategory: async (input, db = trackerDb) => {
+        const cleanName = input.name.trim().slice(0, 40);
+        if (!cleanName) return null;
+
+        const currentCategories = get().categories;
+        if (currentCategories.length >= 50) return null;
+
+        const now = Date.now();
+        const nextCategory: WalletCategory = {
+          id: createWalletCategoryId(now),
+          name: cleanName,
+          color: isWalletCategoryColor(input.color)
+            ? input.color
+            : DEFAULT_WALLET_CATEGORY_COLOR,
+          createdAt: now,
+        };
+
+        const assignedSet = new Set(
+          (input.walletAddresses ?? []).map((a) => normalizeWalletAddress(a)),
+        );
+
+        const changedWallets: WatchlistWalletRecord[] = [];
+        const nextWallets = get().wallets.map((w) => {
+          const addr = normalizeWalletAddress(w.address);
+          if (!assignedSet.has(addr)) return w;
+          const prevIds = normalizeCategoryIds(w.categoryIds);
+          if (prevIds.includes(nextCategory.id)) return w;
+          const updated: WatchlistWalletRecord = {
+            ...w,
+            categoryIds: [...prevIds, nextCategory.id].slice(0, 20),
+          };
+          changedWallets.push(updated);
+          return updated;
+        });
+
+        if (changedWallets.length > 0) {
+          await db.wallets.bulkPut(changedWallets);
+        }
+
+        set((state) => ({
+          categories: [...state.categories, nextCategory],
+          wallets: changedWallets.length > 0 ? nextWallets : state.wallets,
+        }));
+
+        return nextCategory;
+      },
+
+      updateCategory: async (categoryId, patch, db = trackerDb) => {
+        const currentCategories = get().categories;
+        const target = currentCategories.find((c) => c.id === categoryId);
+        if (!target) return;
+
+        const nextName =
+          patch.name !== undefined && patch.name.trim().length > 0
+            ? patch.name.trim().slice(0, 40)
+            : target.name;
+        const nextColor =
+          patch.color !== undefined && isWalletCategoryColor(patch.color)
+            ? patch.color
+            : target.color;
+
+        let nextWallets = get().wallets;
+        const changedWallets: WatchlistWalletRecord[] = [];
+
+        if (patch.walletAddresses !== undefined) {
+          const assignedSet = new Set(
+            patch.walletAddresses.map((a) => normalizeWalletAddress(a)),
+          );
+          nextWallets = get().wallets.map((w) => {
+            const addr = normalizeWalletAddress(w.address);
+            const prevIds = normalizeCategoryIds(w.categoryIds);
+            const hasIt = prevIds.includes(categoryId);
+            const shouldHaveIt = assignedSet.has(addr);
+            if (hasIt === shouldHaveIt) return w;
+
+            const updatedIds = shouldHaveIt
+              ? [...prevIds, categoryId].slice(0, 20)
+              : prevIds.filter((id) => id !== categoryId);
+            const updated: WatchlistWalletRecord = {
+              ...w,
+              categoryIds: updatedIds,
+            };
+            changedWallets.push(updated);
+            return updated;
+          });
+
+          if (changedWallets.length > 0) {
+            await db.wallets.bulkPut(changedWallets);
+          }
+        }
+
+        set((state) => ({
+          categories: state.categories.map((c) =>
+            c.id === categoryId ? { ...c, name: nextName, color: nextColor } : c,
+          ),
+          wallets: changedWallets.length > 0 ? nextWallets : state.wallets,
+        }));
+      },
+
+      deleteCategory: async (categoryId, db = trackerDb) => {
+        const currentCategories = get().categories;
+        if (!currentCategories.some((c) => c.id === categoryId)) return;
+
+        // SAFETY INVARIANT: Deleting a category NEVER deletes wallets — only detaches `categoryId`
+        const changedWallets: WatchlistWalletRecord[] = [];
+        const nextWallets = get().wallets.map((w) => {
+          if (!Array.isArray(w.categoryIds) || !w.categoryIds.includes(categoryId)) {
+            return w;
+          }
+          const updated: WatchlistWalletRecord = {
+            ...w,
+            categoryIds: w.categoryIds.filter((id) => id !== categoryId),
+          };
+          changedWallets.push(updated);
+          return updated;
+        });
+
+        if (changedWallets.length > 0) {
+          await db.wallets.bulkPut(changedWallets);
+        }
+
+        set((state) => {
+          const nextSectionSorts = { ...(state.uiPrefs.sectionSorts ?? {}) };
+          delete nextSectionSorts[categoryId];
+          return {
+            categories: state.categories.filter((c) => c.id !== categoryId),
+            wallets: changedWallets.length > 0 ? nextWallets : state.wallets,
+            uiPrefs: {
+              ...state.uiPrefs,
+              sectionSorts: nextSectionSorts,
+              activeDirectorySection:
+                state.uiPrefs.activeDirectorySection === categoryId
+                  ? 'ALL'
+                  : state.uiPrefs.activeDirectorySection,
+              activityCategoryFilter:
+                state.uiPrefs.activityCategoryFilter === categoryId
+                  ? 'ALL'
+                  : state.uiPrefs.activityCategoryFilter,
+            },
+          };
+        });
+      },
+
+      setWalletCategories: async (address, categoryIds, db = trackerDb) => {
+        await get().updateWallet(address, { categoryIds: [...categoryIds] }, db);
+      },
+
+      toggleWalletCategory: async (address, categoryId, db = trackerDb) => {
+        const normalized = normalizeWalletAddress(address);
+        const target = get().wallets.find((w) => w.address === normalized);
+        if (!target) return;
+        const currentIds = normalizeCategoryIds(target.categoryIds);
+        const nextIds = currentIds.includes(categoryId)
+          ? currentIds.filter((id) => id !== categoryId)
+          : [...currentIds, categoryId];
+        await get().updateWallet(normalized, { categoryIds: nextIds }, db);
+      },
+
+      setSectionSort: (sectionId, patch) => {
+        set((state) => {
+          const current = getSectionSortConfig(state.uiPrefs, sectionId);
+          const nextConfig: SectionSortConfig = {
+            sortBy: patch.sortBy ?? current.sortBy,
+            sortDirection: patch.sortDirection ?? current.sortDirection,
+            pnlBasis: patch.pnlBasis ?? current.pnlBasis,
+          };
+          return {
+            uiPrefs: {
+              ...state.uiPrefs,
+              sectionSorts: {
+                ...(state.uiPrefs.sectionSorts ?? {}),
+                [sectionId]: nextConfig,
+              },
+            },
+          };
+        });
+      },
+
       setUiPrefs: (patch) => {
         set((state) => ({
           uiPrefs: { ...state.uiPrefs, ...patch },
         }));
       },
 
-      exportJson: () => serializeWatchlistExportJson(get().wallets),
+      exportJson: () =>
+        serializeWatchlistExportJson(get().wallets, new Date(), get().categories),
 
-      importJson: async (rawJson, mode, db = trackerDb) => {
+      importJson: async (rawJson, mode, db = trackerDb, options = {}) => {
         // Ensure Dexie reflects current wallets (normalized lowercase) before merging
         if (mode === 'merge') {
           const dbCount = await db.wallets.count();
@@ -315,15 +618,38 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
           }
         }
 
-        const result = await importWatchlistJsonToDb(db, rawJson, mode);
+        const result = await importWatchlistJsonToDb(db, rawJson, mode, {
+          existingCategories: get().categories,
+          updateExistingMetadata: options.updateExistingMetadata,
+        });
         if (result.ok) {
+          const nextCategories = result.categories ?? get().categories;
+          const validCatIds = new Set(nextCategories.map((c) => c.id));
           set((state) => ({
             wallets: result.wallets,
+            categories: nextCategories,
             selectedAddress:
               state.selectedAddress &&
               result.wallets.some((w) => w.address === state.selectedAddress)
                 ? state.selectedAddress
                 : (result.wallets[0]?.address ?? null),
+            uiPrefs: {
+              ...state.uiPrefs,
+              activeDirectorySection:
+                state.uiPrefs.activeDirectorySection &&
+                state.uiPrefs.activeDirectorySection !== 'ALL' &&
+                state.uiPrefs.activeDirectorySection !== 'PINNED' &&
+                !validCatIds.has(state.uiPrefs.activeDirectorySection)
+                  ? 'ALL'
+                  : state.uiPrefs.activeDirectorySection,
+              activityCategoryFilter:
+                state.uiPrefs.activityCategoryFilter &&
+                state.uiPrefs.activityCategoryFilter !== 'ALL' &&
+                state.uiPrefs.activityCategoryFilter !== 'PINNED' &&
+                !validCatIds.has(state.uiPrefs.activityCategoryFilter)
+                  ? 'ALL'
+                  : state.uiPrefs.activityCategoryFilter,
+            },
           }));
         }
         return result;
@@ -374,13 +700,17 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
               c.pinned === n.pinned &&
               c.sortOrder === n.sortOrder &&
               c.addedAt === n.addedAt &&
-              c.tags.length === n.tags.length &&
-              c.tags.every((t, ti) => t === n.tags[ti])
+              areStringArraysEqual(c.tags, n.tags) &&
+              areStringArraysEqual(c.categoryIds, n.categoryIds)
             );
           });
         if (same) return;
 
-        const nextList = incoming.map((w) => ({ ...w, tags: [...w.tags] }));
+        const nextList = incoming.map((w) => ({
+          ...w,
+          tags: [...w.tags],
+          ...(Array.isArray(w.categoryIds) ? { categoryIds: [...w.categoryIds] } : {}),
+        }));
         set((state) => ({
           wallets: nextList,
           selectedAddress:
@@ -390,12 +720,30 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
               : (nextList[0]?.address ?? null),
         }));
       },
+
+      syncCategoriesFromExternal: (incoming) => {
+        const current = get().categories;
+        const same =
+          current.length === incoming.length &&
+          current.every((c, i) => {
+            const n = incoming[i]!;
+            return (
+              c.id === n.id &&
+              c.name === n.name &&
+              c.color === n.color &&
+              c.createdAt === n.createdAt
+            );
+          });
+        if (same) return;
+        set({ categories: incoming.map((c) => ({ ...c })) });
+      },
     }),
     {
       name: 'hl-tracker-watchlist-v1',
       storage: createJSONStorage(() => safeStorage),
       partialize: (state) => ({
         wallets: state.wallets,
+        categories: state.categories,
         selectedAddress: state.selectedAddress,
         uiPrefs: state.uiPrefs,
         initializedFromSeed: state.initializedFromSeed,

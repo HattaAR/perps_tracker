@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Check,
@@ -7,7 +7,10 @@ import {
   Download,
   Eye,
   EyeOff,
+  FolderPlus,
   Lock,
+  Pencil,
+  Plus,
   Radio,
   RefreshCw,
   ShieldCheck,
@@ -15,14 +18,20 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Tag,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
   WATCHLIST_PNL_BASIS_META,
+  type WalletCategory,
   type WatchlistPnlBasis,
 } from '../../domain';
-import { getDailyCacheStats, trackerDb } from '../../db/trackerDb';
+import {
+  getDailyCacheStats,
+  trackerDb,
+  type WatchlistWalletRecord,
+} from '../../db/trackerDb';
 import type { SweepIntervalMode } from '../../services/sweepEngine';
 import type { WsConnectionStatus } from '../../services/wsManager';
 import { useSweepProgress } from '../../store/sweepProgressStore';
@@ -59,6 +68,8 @@ const FEED_MIN_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
 ];
 
 export interface SettingsPageProps {
+  wallets: readonly WatchlistWalletRecord[];
+  categories: readonly WalletCategory[];
   walletCount: number;
   pinnedCount: number;
   mmWalletCount: number;
@@ -77,6 +88,9 @@ export interface SettingsPageProps {
   onChangePnlBasis: (basis: WatchlistPnlBasis) => void;
   onChangeWhaleThresholdUsd: (usd: number) => void;
   onChangeFeedMinNotionalUsd: (usd: number) => void;
+  onOpenCreateCategory: () => void;
+  onOpenEditCategory: (categoryId: string) => void;
+  onDeleteCategory: (categoryId: string) => Promise<void>;
   onRefreshAll: () => void;
   onCancelSweep: () => void;
   onRefreshPortfolios: () => void;
@@ -94,6 +108,8 @@ export interface SettingsPageProps {
  * 3. `Cadangan Watchlist JSON` (Export as safe primary CTA, Import opens focused import view)
  */
 export const SettingsPage = memo(function SettingsPage({
+  wallets,
+  categories,
   walletCount,
   pinnedCount,
   mmWalletCount,
@@ -112,6 +128,9 @@ export const SettingsPage = memo(function SettingsPage({
   onChangePnlBasis,
   onChangeWhaleThresholdUsd,
   onChangeFeedMinNotionalUsd,
+  onOpenCreateCategory,
+  onOpenEditCategory,
+  onDeleteCategory,
   onRefreshAll,
   onCancelSweep,
   onRefreshPortfolios,
@@ -125,7 +144,19 @@ export const SettingsPage = memo(function SettingsPage({
   const [copiedJson, setCopiedJson] = useState(false);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
+  const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(null);
+  const [isDeletingCat, setIsDeletingCat] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+
+  const categoryMemberCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const w of wallets) {
+      for (const id of w.categoryIds ?? []) {
+        map.set(id, (map.get(id) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [wallets]);
 
   const cacheStats = useLiveQuery(() => getDailyCacheStats(trackerDb), [], {
     snapshotsCount: 0,
@@ -217,7 +248,7 @@ export const SettingsPage = memo(function SettingsPage({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onChangeWhaleThresholdUsd(opt.value)}
-                    className={`h-[42px] sm:h-[34px] rounded-[9px] border text-[12.5px] sm:text-[12px] num-mono transition-colors cursor-pointer ${
+                    className={`h-[40px] sm:h-[34px] rounded-[9px] border text-[12px] num-mono transition-colors cursor-pointer ${
                       active
                         ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
                         : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
@@ -254,7 +285,7 @@ export const SettingsPage = memo(function SettingsPage({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onChangeFeedMinNotionalUsd(opt.value)}
-                    className={`h-[40px] sm:h-[32px] rounded-[8px] border text-[12px] sm:text-[11.5px] num-mono transition-colors cursor-pointer ${
+                    className={`h-[40px] sm:h-[34px] rounded-[9px] border text-[12px] num-mono transition-colors cursor-pointer ${
                       active
                         ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
                         : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
@@ -293,7 +324,7 @@ export const SettingsPage = memo(function SettingsPage({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onChangePnlBasis(opt.value)}
-                    className={`h-[40px] sm:h-[32px] rounded-[8px] border text-[12px] sm:text-[11.5px] font-medium transition-colors cursor-pointer ${
+                    className={`h-[40px] sm:h-[34px] rounded-[9px] border text-[12px] font-medium transition-colors cursor-pointer ${
                       active
                         ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
                         : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
@@ -515,7 +546,136 @@ export const SettingsPage = memo(function SettingsPage({
         </NestedCard>
       </div>
 
-      {/* Card 3: Cadangan Watchlist JSON (Export = Primary safe action; Import = Secondary focused view) */}
+      {/* Card 3: Kelola Kategori Wallet Buatan Pengguna */}
+      <NestedCard
+        microHeader="KATEGORI WALLET DINAMIS"
+        icon={<FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />}
+        headerRight={
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-text-muted num-mono">
+              {categories.length} Kategori
+            </span>
+            <Button variant="secondary" size="sm" onClick={onOpenCreateCategory} className="h-[34px] sm:h-[30px]">
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>+ Kategori</span>
+            </Button>
+          </div>
+        }
+        innerClassName="p-4 sm:p-5 space-y-3.5"
+      >
+        <p className="text-[12px] text-text-secondary max-w-[70ch] leading-[1.5]">
+          Semua kategori dibuat sendiri dari UI tanpa preset bawaan. Setiap kategori otomatis muncul
+          sebagai section mandiri di <strong className="text-text-body">Daftar Wallet</strong> serta
+          pilihan cakupan di <strong className="text-text-body">Dashboard</strong>,{' '}
+          <strong className="text-text-body">Konsensus Pasar</strong>, dan{' '}
+          <strong className="text-text-body">Aktivitas &amp; Risiko</strong>. Menghapus kategori
+          tidak pernah menghapus wallet di dalamnya.
+        </p>
+
+        {categories.length === 0 ? (
+          <div className="rounded-[10px] bg-surface-plot border border-white/[0.06] px-4 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-[8px] bg-surface-elevated border border-border-default flex items-center justify-center text-text-muted shrink-0">
+                <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-text-primary">
+                  Belum ada kategori buatan sendiri
+                </div>
+                <div className="text-[11px] text-text-muted">
+                  Klik &ldquo;+ Kategori&rdquo; untuk membuat kategori baru dan mencentang banyak
+                  wallet sekaligus.
+                </div>
+              </div>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={onOpenCreateCategory}
+              className="shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Buat Kategori Pertama</span>
+            </Button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {categories.map((cat) => {
+              const count = categoryMemberCounts.get(cat.id) ?? 0;
+              const confirming = confirmDeleteCatId === cat.id;
+
+              return (
+                <div
+                  key={cat.id}
+                  className="rounded-[10px] bg-surface-plot border border-white/[0.06] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <Tag className="w-3.5 h-3.5 text-text-muted shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-text-primary truncate">
+                        {cat.name}
+                      </div>
+                      <div className="text-[11px] text-text-muted num-mono">
+                        {count} wallet
+                      </div>
+                    </div>
+                  </div>
+
+                  {confirming ? (
+                    <div className="flex items-center gap-1.5 text-[11.5px]">
+                      <Button
+                        variant="danger"
+                        size="xs"
+                        disabled={isDeletingCat}
+                        onClick={() => {
+                          if (isDeletingCat) return;
+                          setIsDeletingCat(true);
+                          void onDeleteCategory(cat.id).finally(() => {
+                            setIsDeletingCat(false);
+                            setConfirmDeleteCatId(null);
+                          });
+                        }}
+                      >
+                        Ya, Hapus
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setConfirmDeleteCatId(null)}
+                      >
+                        Batal
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onOpenEditCategory(cat.id)}
+                        className="h-[34px] sm:h-[30px]"
+                      >
+                        <Pencil className="w-3 h-3" aria-hidden="true" />
+                        <span>Edit</span>
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCatId(cat.id)}
+                        aria-label={`Hapus kategori ${cat.name}`}
+                        title={`Hapus kategori ${cat.name} (wallet tetap aman)`}
+                        className="w-8 h-8 rounded-full text-text-muted hover:text-perp-short hover:bg-[#241315] flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </NestedCard>
+
+      {/* Card 4: Cadangan Watchlist JSON (Export = Primary safe action; Import = Secondary focused view) */}
       <NestedCard
         microHeader="CADANGAN WATCHLIST JSON"
         icon={<Database className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -524,14 +684,22 @@ export const SettingsPage = memo(function SettingsPage({
             <span className="text-text-primary font-medium">{walletCount} Wallet</span>
             <span className="text-text-dim">·</span>
             <span className="text-risk-med font-medium">{pinnedCount} Dibintangi</span>
+            {categories.length > 0 ? (
+              <>
+                <span className="text-text-dim hidden sm:inline">·</span>
+                <span className="text-accent-blue font-medium hidden sm:inline">
+                  {categories.length} Kategori
+                </span>
+              </>
+            ) : null}
           </div>
         }
         innerClassName="p-4 sm:p-5 space-y-4"
       >
         <p className="text-[12px] text-text-secondary max-w-[70ch] leading-[1.5]">
-          Seluruh daftar wallet, label, catatan, tag, dan tanda Dibintangi tersimpan lokal di
-          perangkat Anda — 100% read-only tanpa private key. Saat mengimpor JSON, alamat duplikat
-          otomatis dilewati agar data lama tetap utuh.
+          Seluruh daftar wallet, label, kategori buatan Anda, catatan, tag, dan tanda Dibintangi
+          tersimpan lokal di perangkat Anda — 100% read-only tanpa private key. File JSON versi lama
+          tetap kompatibel saat diimpor.
         </p>
 
         <div className="rounded-[10px] bg-surface-plot border border-white/[0.06] p-4 flex flex-wrap items-center justify-between gap-3">

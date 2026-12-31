@@ -1067,6 +1067,8 @@ export function selectLiquidationRiskPositions(params: {
 }
 
 export type UnifiedActivityFilterType = 'ALL' | 'PERP' | 'SPOT' | 'TRANSFER';
+export type ActivityFeedSortMode = 'newest' | 'largestUsd';
+export type LiquidationRiskSortMode = 'closestLiq' | 'largestSize';
 
 export interface UnifiedFillActivityItem {
   id: string;
@@ -1289,6 +1291,7 @@ export function buildUnifiedActivityFeed(params: {
   ledgerToday: readonly StoredLedgerRecord[];
   spotLookup?: SpotMetaLookup | null;
   typeFilter?: UnifiedActivityFilterType;
+  sortBy?: ActivityFeedSortMode;
   minNotionalUsd?: number;
   excludeMarketMakers?: boolean;
   flipsOnly?: boolean;
@@ -1304,6 +1307,7 @@ export function buildUnifiedActivityFeed(params: {
     ledgerToday,
     spotLookup = null,
     typeFilter = 'ALL',
+    sortBy = 'newest',
     minNotionalUsd = DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
     excludeMarketMakers = false,
     flipsOnly = false,
@@ -1418,6 +1422,10 @@ export function buildUnifiedActivityFeed(params: {
   });
 
   finalMatched.sort((a, b) => {
+    if (sortBy === 'largestUsd') {
+      if (b.notionalUsd !== a.notionalUsd) return b.notionalUsd - a.notionalUsd;
+      return b.time - a.time;
+    }
     if (b.time !== a.time) return b.time - a.time;
     return b.notionalUsd - a.notionalUsd;
   });
@@ -1456,6 +1464,7 @@ export async function loadUnifiedActivityFeedFromDb(
     wallets: readonly WatchlistWalletRecord[];
     spotLookup?: SpotMetaLookup | null;
     typeFilter?: UnifiedActivityFilterType;
+    sortBy?: ActivityFeedSortMode;
     minNotionalUsd?: number;
     excludeMarketMakers?: boolean;
     flipsOnly?: boolean;
@@ -1477,6 +1486,7 @@ export async function loadUnifiedActivityFeedFromDb(
     wallets,
     spotLookup = null,
     typeFilter = 'ALL',
+    sortBy = 'newest',
     minNotionalUsd = DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
     excludeMarketMakers = false,
     flipsOnly = false,
@@ -1492,7 +1502,9 @@ export async function loadUnifiedActivityFeedFromDb(
   const safePage = Math.max(1, Math.floor(page));
   const safePageSize = Math.max(1, Math.floor(pageSize));
   const safeMinNotional = Math.max(0, minNotionalUsd);
-  const hasNarrowFilter = Boolean(searchQuery.trim() || flipsOnly || safeMinNotional >= 50_000);
+  const hasNarrowFilter = Boolean(
+    searchQuery.trim() || flipsOnly || safeMinNotional >= 50_000 || sortBy === 'largestUsd',
+  );
 
   const maxFillsMatched = Math.max(
     1,
@@ -1585,6 +1597,7 @@ export async function loadUnifiedActivityFeedFromDb(
     ledgerToday,
     spotLookup,
     typeFilter,
+    sortBy,
     minNotionalUsd: safeMinNotional,
     excludeMarketMakers,
     flipsOnly,

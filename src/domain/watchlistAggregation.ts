@@ -109,6 +109,7 @@ export interface FilterSortWatchlistOptions {
     | ReadonlyMap<string, Pick<PortfolioCacheRecord, 'portfolio'>>
     | Readonly<Record<string, Pick<PortfolioCacheRecord, 'portfolio'>>>;
   tag?: string | null;
+  categoryId?: string | null;
   sortBy?: WatchlistSortMode;
   sortDirection?: 'desc' | 'asc';
   pinFirst?: boolean;
@@ -742,6 +743,7 @@ export function filterAndSortWatchlist(
   const pnlBasis: WatchlistPnlBasis = options.pnlBasis ?? 'activeUPnl';
   const portfoliosByAddress = options.portfoliosByAddress;
   const tagFilter = options.tag ? options.tag.trim().toLowerCase() : null;
+  const categoryIdFilter = options.categoryId ? options.categoryId.trim() : null;
   const sortBy = options.sortBy ?? 'accountValue';
   const sortDirection = options.sortDirection ?? 'desc';
   const pinFirst = options.pinFirst ?? false;
@@ -807,6 +809,12 @@ export function filterAndSortWatchlist(
 
     if (tagFilter) {
       if (!wallet.tags.some((t) => t.toLowerCase() === tagFilter)) {
+        return false;
+      }
+    }
+
+    if (categoryIdFilter) {
+      if (!Array.isArray(wallet.categoryIds) || !wallet.categoryIds.includes(categoryIdFilter)) {
         return false;
       }
     }

@@ -16,6 +16,7 @@ import {
   ArrowUpNarrowWide,
   ChevronDown,
   ChevronRight,
+  FolderPlus,
   Inbox,
   Pencil,
   Plus,
@@ -33,8 +34,10 @@ import {
   getSnapshotMarginUsedUsd,
   getWalletPnlValue,
   isMarketMakerWallet,
+  walletHasCategory,
   WATCHLIST_PNL_BASIS_META,
   type ParsedPerpPosition,
+  type WalletCategory,
   type WatchlistFilterMode,
   type WatchlistPnlBasis,
   type WatchlistPnlFilter,
@@ -46,7 +49,10 @@ import type {
   WalletSnapshotRecord,
   WatchlistWalletRecord,
 } from '../../db/trackerDb';
-import type { WatchlistSortDirection } from '../../store/watchlistStore';
+import type {
+  WalletSectionId,
+  WatchlistSortDirection,
+} from '../../store/watchlistStore';
 import { formatCompactUsd, shortenAddress } from '../../utils/format';
 import { Button, InfoTooltip, SearchInput } from '../ui/Primitives';
 import {
@@ -58,6 +64,8 @@ import {
 
 export interface WalletDirectoryViewProps {
   wallets: readonly WatchlistWalletRecord[];
+  categories: readonly WalletCategory[];
+  activeSectionId: WalletSectionId;
   snapshotsByAddress: ReadonlyMap<string, WalletSnapshotRecord>;
   portfoliosByAddress?: ReadonlyMap<string, PortfolioCacheRecord>;
   selectedAddress: string | null;
@@ -72,6 +80,10 @@ export interface WalletDirectoryViewProps {
   pnlBasis?: WatchlistPnlBasis;
   sortBy: WatchlistSortMode;
   sortDirection: WatchlistSortDirection;
+  onChangeSection: (sectionId: WalletSectionId) => void;
+  onOpenCreateCategory: () => void;
+  onOpenEditCategory: (categoryId: string) => void;
+  onOpenManageCategories: () => void;
   onChangeQuery: (query: string) => void;
   onChangeFilter: (filter: WatchlistFilterMode) => void;
   onChangeMinEquityUsd: (minUsd: number) => void;
@@ -89,10 +101,6 @@ export interface WalletDirectoryViewProps {
   onOpenBackupModal: () => void;
   onLoadSeedWallets: () => void;
 }
-
-type DirectoryDisplayItem =
-  | { kind: 'section'; key: string; title: string; count: number; pinned: boolean }
-  | { kind: 'row'; key: string; row: WatchlistRowWithSnapshot };
 
 const SORT_KEYS: readonly WatchlistSortMode[] = [
   'accountValue',
@@ -180,57 +188,21 @@ function formatEditableUsd(value: number): string {
   return String(Math.round(value));
 }
 
-const SECTION_HEADER_HEIGHT = 30;
-const DESKTOP_ROW_HEIGHT = 68;
-const MOBILE_CARD_HEIGHT = 144;
-
-function buildGroupedItems(
-  rows: readonly WatchlistRowWithSnapshot[],
-): DirectoryDisplayItem[] {
-  const pinnedRows = rows.filter((r) => r.wallet.pinned);
-  const regularRows = rows.filter((r) => !r.wallet.pinned);
-  const showSeparators = pinnedRows.length > 0 && regularRows.length > 0;
-
-  if (!showSeparators) {
-    return rows.map((row) => ({ kind: 'row', key: row.wallet.address, row }));
-  }
-
-  return [
-    {
-      kind: 'section',
-      key: 'sec:pinned',
-      title: 'Dibintangi',
-      count: pinnedRows.length,
-      pinned: true,
-    },
-    ...pinnedRows.map((row): DirectoryDisplayItem => ({
-      kind: 'row',
-      key: row.wallet.address,
-      row,
-    })),
-    {
-      kind: 'section',
-      key: 'sec:others',
-      title: 'Lainnya',
-      count: regularRows.length,
-      pinned: false,
-    },
-    ...regularRows.map((row): DirectoryDisplayItem => ({
-      kind: 'row',
-      key: row.wallet.address,
-      row,
-    })),
-  ];
-}
+const DESKTOP_ROW_HEIGHT = 72;
+const MOBILE_CARD_HEIGHT = 156;
 
 /**
- * Page 2 — `Daftar Wallet` (Focused Productivity Screener & Working Directory).
- * - Combinable 1-click Smart Filter chips (`Dibintangi`, `Mega Whale`, `Posisi Aktif`, `Lagi Profit`, `Lagi Rugi`)
- * - Full-window `@tanstack/react-virtual` list (zero double-scrollbar)
- * - Consistent `Tanpa MM` filtering, coin-position search, custom tag filter, & clickable column headers
+ * Page 2 — `Daftar Wallet` (Focused Productivity Screener & Working Directory):
+ * - Dynamic section bar: `Semua`, `Dibintangi`, + user-created custom categories + `+ Kategori`
+ * - Strictly flat ordering in `Semua` (and every section) — never forces starred wallets to top
+ * - Independent sort state per section (`sortBy`, `sortDirection`, `pnlBasis` persisted in localStorage)
+ * - Combinable Smart Filter presets (`Mega Whale`, `Posisi Aktif`, `Lagi Profit`, `Lagi Rugi`) on any section
+ * - Full-window `@tanstack/react-virtual` list (zero double-scrollbar, zero mobile horizontal overflow)
  */
 export const WalletDirectoryView = memo(function WalletDirectoryView({
   wallets,
+  categories,
+  activeSectionId,
   snapshotsByAddress,
   portfoliosByAddress,
   selectedAddress,
@@ -245,6 +217,10 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
   pnlBasis = 'activeUPnl',
   sortBy,
   sortDirection,
+  onChangeSection,
+  onOpenCreateCategory,
+  onOpenEditCategory,
+  onOpenManageCategories,
   onChangeQuery,
   onChangeFilter,
   onChangeMinEquityUsd,
@@ -270,20 +246,30 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [customUsdText, setCustomUsdText] = useState(() => formatEditableUsd(minEquityUsd));
-  const [localPinnedOnly, setLocalPinnedOnly] = useState(() => filter === 'PINNED');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [desktopScrollMargin, setDesktopScrollMargin] = useState(0);
   const [mobileScrollMargin, setMobileScrollMargin] = useState(0);
 
-  const effectivePinnedOnly = localPinnedOnly || filter === 'PINNED';
-  const effectiveMarketFilter: WatchlistFilterMode =
-    filter === 'PINNED' ? 'ALL' : filter;
-
-  useEffect(() => {
-    if (filter === 'PINNED') {
-      setLocalPinnedOnly(true);
+  const categoryById = useMemo(() => {
+    const map = new Map<string, WalletCategory>();
+    for (const cat of categories) {
+      map.set(cat.id, cat);
     }
-  }, [filter]);
+    return map;
+  }, [categories]);
+
+  // Resolve active section safely (falls back to ALL if custom category was removed)
+  const resolvedSectionId: WalletSectionId =
+    activeSectionId === 'ALL' || activeSectionId === 'PINNED' || categoryById.has(activeSectionId)
+      ? activeSectionId
+      : 'ALL';
+
+  const activeCustomCategory =
+    resolvedSectionId !== 'ALL' && resolvedSectionId !== 'PINNED'
+      ? (categoryById.get(resolvedSectionId) ?? null)
+      : null;
+
+  const effectiveMarketFilter: WatchlistFilterMode = filter === 'PINNED' ? 'ALL' : filter;
 
   useEffect(() => {
     if (!isEditingUsdRef.current) {
@@ -324,7 +310,6 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
   }, [mobileSheetOpen]);
 
   const pnlMeta = WATCHLIST_PNL_BASIS_META[pnlBasis];
-  const activeSortLabel = getWatchlistSortLabel(sortBy, pnlBasis);
   const whaleLabel = formatCompactUsd(whaleThresholdUsd);
 
   // Respect global `Tanpa MM` consistently on Daftar Wallet
@@ -338,14 +323,37 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
   }, [wallets, excludeMarketMakers]);
 
   const visibleBaseWallets = useMemo(
-    () =>
-      excludeMarketMakers
-        ? wallets.filter((w) => !isMarketMakerWallet(w))
-        : wallets,
+    () => (excludeMarketMakers ? wallets.filter((w) => !isMarketMakerWallet(w)) : wallets),
     [wallets, excludeMarketMakers],
   );
 
-  // Collect custom tags for filter popover (excluding MM when Tanpa MM is active)
+  // Section counts across `Semua`, `Dibintangi`, and every user-created category
+  const sectionCounts = useMemo(() => {
+    let pinned = 0;
+    const byCategory = new Map<string, number>();
+    for (const w of visibleBaseWallets) {
+      if (w.pinned) pinned++;
+      for (const catId of w.categoryIds ?? []) {
+        byCategory.set(catId, (byCategory.get(catId) ?? 0) + 1);
+      }
+    }
+    return {
+      all: visibleBaseWallets.length,
+      pinned,
+      byCategory,
+    };
+  }, [visibleBaseWallets]);
+
+  // Base wallets belonging to the currently active section (before smart presets / search)
+  const sectionBaseWallets = useMemo(() => {
+    if (resolvedSectionId === 'ALL') return visibleBaseWallets;
+    if (resolvedSectionId === 'PINNED') {
+      return visibleBaseWallets.filter((w) => w.pinned);
+    }
+    return visibleBaseWallets.filter((w) => walletHasCategory(w, resolvedSectionId));
+  }, [visibleBaseWallets, resolvedSectionId]);
+
+  // Collect custom tags for filter popover (scoped to visibleBaseWallets)
   const availableTags = useMemo(() => {
     const counts = new Map<string, number>();
     for (const w of visibleBaseWallets) {
@@ -360,7 +368,6 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
       .map(([tag, count]) => ({ tag, count }));
   }, [visibleBaseWallets]);
 
-  // Clear selectedTag if it disappears from available tags (e.g. MM hidden)
   useEffect(() => {
     if (
       selectedTag &&
@@ -370,20 +377,18 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
     }
   }, [availableTags, selectedTag]);
 
-  // Live counters for combinable Smart Filter chips (scoped to non-MM when Tanpa MM is active)
+  // Live counters for combinable Smart Filter chips scoped to the active section
   const presetCounts = useMemo(() => {
-    let pinned = 0;
     let whale = 0;
     let profit = 0;
     let loss = 0;
     let active = 0;
     let pnlLoaded = 0;
 
-    for (const w of visibleBaseWallets) {
+    for (const w of sectionBaseWallets) {
       const addr = w.address.trim().toLowerCase();
       const snap = snapshotsByAddress.get(addr) ?? null;
       const port = portfoliosByAddress?.get(addr) ?? null;
-      if (w.pinned) pinned++;
       if (
         snap &&
         Number.isFinite(snap.accountValueUsd) &&
@@ -406,8 +411,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
     }
 
     return {
-      all: visibleBaseWallets.length,
-      pinned,
+      totalInSection: sectionBaseWallets.length,
       whale,
       profit,
       loss,
@@ -415,19 +419,21 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
       pnlLoaded,
     };
   }, [
-    visibleBaseWallets,
+    sectionBaseWallets,
     snapshotsByAddress,
     portfoliosByAddress,
     pnlBasis,
     whaleThresholdUsd,
   ]);
 
+  // Strictly FLAT ordering (`pinFirst: false`) governed purely by the active section's sort state!
   const filteredRows = useMemo(
     () =>
       filterAndSortWatchlist(wallets, snapshotsByAddress, {
         query,
         filter: effectiveMarketFilter,
-        pinnedOnly: effectivePinnedOnly,
+        pinnedOnly: resolvedSectionId === 'PINNED',
+        categoryId: activeCustomCategory ? activeCustomCategory.id : null,
         excludeMarketMakers,
         matchPositionCoins: true,
         minEquityUsd,
@@ -437,7 +443,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
         tag: selectedTag,
         sortBy,
         sortDirection,
-        pinFirst: true,
+        pinFirst: false,
       }),
     [
       wallets,
@@ -445,7 +451,8 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
       portfoliosByAddress,
       query,
       effectiveMarketFilter,
-      effectivePinnedOnly,
+      resolvedSectionId,
+      activeCustomCategory,
       excludeMarketMakers,
       minEquityUsd,
       pnlFilter,
@@ -455,8 +462,6 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
       sortDirection,
     ],
   );
-
-  const displayItems = useMemo(() => buildGroupedItems(filteredRows), [filteredRows]);
 
   const filteredTotals = useMemo(() => {
     let totalEquity = 0;
@@ -476,36 +481,24 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
   const isProfitChipActive = pnlFilter === 'PROFIT';
   const isLossChipActive = pnlFilter === 'LOSS';
 
-  const hasAnyFilter =
+  const hasSecondaryFilter =
     query.trim().length > 0 ||
-    effectivePinnedOnly ||
     effectiveMarketFilter !== 'ALL' ||
     minEquityUsd > 0 ||
     pnlFilter !== 'ALL' ||
     selectedTag !== null;
-
-  const isAllChipActive = !hasAnyFilter;
 
   const advancedFilterCount =
     (minEquityUsd > 0 && minEquityUsd !== whaleThresholdUsd ? 1 : 0) +
     (effectiveMarketFilter === 'SPOT' ? 1 : 0) +
     (selectedTag ? 1 : 0);
 
-  const handleResetAll = useCallback(() => {
+  const handleResetSecondaryFilters = useCallback(() => {
     isEditingUsdRef.current = false;
     setCustomUsdText('');
-    setLocalPinnedOnly(false);
     setSelectedTag(null);
     onResetFilters();
   }, [onResetFilters]);
-
-  const handleTogglePinnedChip = () => {
-    const next = !effectivePinnedOnly;
-    setLocalPinnedOnly(next);
-    if (filter === 'PINNED' && !next) {
-      onChangeFilter('ALL');
-    }
-  };
 
   const handleToggleWhaleChip = () => {
     if (isWhaleChipActive) {
@@ -540,7 +533,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
     }
   };
 
-  // Measure vertical offsets for full-window virtualization (eliminates double scrollbars!)
+  // Measure vertical offsets for full-window virtualization (zero double scrollbars)
   useLayoutEffect(() => {
     const updateMargins = () => {
       if (desktopListRef.current) {
@@ -555,20 +548,18 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
     updateMargins();
     window.addEventListener('resize', updateMargins);
     return () => window.removeEventListener('resize', updateMargins);
-  }, [hasAnyFilter, selectedTag, mmHiddenCount, displayItems.length]);
+  }, [hasSecondaryFilter, selectedTag, mmHiddenCount, resolvedSectionId, filteredRows.length]);
 
   const desktopVirtualizer = useWindowVirtualizer({
-    count: displayItems.length,
-    estimateSize: (idx) =>
-      displayItems[idx]?.kind === 'section' ? SECTION_HEADER_HEIGHT : DESKTOP_ROW_HEIGHT,
+    count: filteredRows.length,
+    estimateSize: () => DESKTOP_ROW_HEIGHT,
     overscan: 6,
     scrollMargin: desktopScrollMargin,
   });
 
   const mobileVirtualizer = useWindowVirtualizer({
-    count: displayItems.length,
-    estimateSize: (idx) =>
-      displayItems[idx]?.kind === 'section' ? SECTION_HEADER_HEIGHT : MOBILE_CARD_HEIGHT,
+    count: filteredRows.length,
+    estimateSize: () => MOBILE_CARD_HEIGHT,
     overscan: 5,
     scrollMargin: mobileScrollMargin,
   });
@@ -606,18 +597,39 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
     );
   }
 
-  const renderSectionDivider = (item: Extract<DirectoryDisplayItem, { kind: 'section' }>) => (
-    <div className="h-[30px] px-4 sm:px-5 bg-surface-plot/90 border-b border-white/[0.06] flex items-center justify-between gap-2 text-[10.5px]">
-      <span className="inline-flex items-center gap-1.5 font-semibold text-text-secondary">
-        {item.pinned ? (
-          <Star className="w-3 h-3 text-risk-med fill-risk-med shrink-0" aria-hidden="true" />
+  const resolveWalletCategories = (wallet: WatchlistWalletRecord): WalletCategory[] => {
+    if (!Array.isArray(wallet.categoryIds) || wallet.categoryIds.length === 0) return [];
+    const out: WalletCategory[] = [];
+    for (const id of wallet.categoryIds) {
+      const cat = categoryById.get(id);
+      if (cat) out.push(cat);
+    }
+    return out;
+  };
+
+  const renderCategoryBadges = (walletCats: readonly WalletCategory[], maxVisible = 2) => {
+    if (walletCats.length === 0) return null;
+    const shown = walletCats.slice(0, maxVisible);
+    const overflow = walletCats.length - shown.length;
+    return (
+      <span className="inline-flex items-center gap-1 min-w-0 shrink-0">
+        {shown.map((cat) => (
+          <span
+            key={cat.id}
+            title={`Kategori: ${cat.name}`}
+            className="inline-flex items-center px-1.5 py-0 rounded-[5px] bg-surface-elevated border border-border-default text-[10px] font-medium text-text-body max-w-[96px] leading-[17px] shrink-0"
+          >
+            <span className="truncate">{cat.name}</span>
+          </span>
+        ))}
+        {overflow > 0 ? (
+          <span className="px-1.5 py-0 rounded-[5px] bg-surface-elevated border border-border-default text-[10px] text-text-muted num-mono leading-[17px] shrink-0">
+            +{overflow}
+          </span>
         ) : null}
-        <span>{item.title}</span>
-        <span className="text-text-muted font-normal num-mono">({item.count})</span>
       </span>
-      <span className="text-text-dim truncate">Urut: {activeSortLabel}</span>
-    </div>
-  );
+    );
+  };
 
   const renderDesktopRow = (row: WatchlistRowWithSnapshot) => {
     const { wallet, snapshot, pnlValueUsd } = row;
@@ -632,16 +644,17 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
     const marginRatio =
       equity && equity > 1e-6 && marginUsed > 0 ? Math.min(100, (marginUsed / equity) * 100) : null;
     const isMM = isMarketMakerWallet(wallet);
+    const walletCats = resolveWalletCategories(wallet);
     const pnlPct =
       pnlValueUsd !== null && equity && equity > 1e-6 ? (pnlValueUsd / equity) * 100 : null;
 
     return (
       <div
-        className={`group h-[68px] px-4 sm:px-5 flex items-center border-b border-white/[0.05] transition-colors ${
+        className={`group h-[72px] px-4 sm:px-5 flex items-center border-b border-white/[0.05] transition-colors ${
           isSelected ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]'
         }`}
       >
-        {/* 1-Click Quick Star */}
+        {/* 1-Click Quick Star (visual indicator — never forces row to top in `Semua`) */}
         {onTogglePin ? (
           <button
             type="button"
@@ -669,14 +682,14 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
         <button
           type="button"
           onClick={() => onSelectWallet(wallet.address)}
-          className="flex-1 min-w-0 grid grid-cols-[minmax(0,1.7fr)_minmax(150px,1.15fr)_minmax(108px,0.85fr)_minmax(130px,0.95fr)_minmax(130px,1fr)] items-center gap-3.5 text-left cursor-pointer"
+          className="flex-1 min-w-0 grid grid-cols-[minmax(0,1.75fr)_minmax(150px,1.1fr)_minmax(108px,0.85fr)_minmax(130px,0.95fr)_minmax(130px,1fr)] items-center gap-3.5 text-left cursor-pointer"
         >
-          {/* Col 1: Identity */}
+          {/* Col 1: Identity + Compact Category Badges */}
           <div className="flex items-center gap-3 min-w-0">
             <span className="w-[34px] h-[34px] rounded-[9px] bg-surface-elevated border border-white/[0.08] flex items-center justify-center text-[11px] font-semibold text-text-body num-mono shrink-0">
               {getInitials(wallet.label, wallet.address)}
             </span>
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 space-y-0.5 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="text-[13px] font-medium text-text-primary group-hover:text-white truncate">
                   {wallet.label}
@@ -689,6 +702,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                     MM
                   </span>
                 ) : null}
+                {renderCategoryBadges(walletCats, 2)}
               </div>
               <div className="text-[11px] text-text-muted num-mono truncate">
                 {shortenAddress(wallet.address, 6, 5)}
@@ -861,24 +875,25 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
     const marginRatio =
       equity && equity > 1e-6 && marginUsed > 0 ? Math.min(100, (marginUsed / equity) * 100) : null;
     const isMM = isMarketMakerWallet(wallet);
+    const walletCats = resolveWalletCategories(wallet);
 
     return (
       <div
-        className={`h-[144px] px-4 py-3 border-b border-white/[0.06] flex flex-col justify-between transition-colors ${
+        className={`h-[156px] px-4 py-3 border-b border-white/[0.06] flex flex-col justify-between transition-colors ${
           isSelected ? 'bg-white/[0.05]' : 'active:bg-white/[0.03]'
         }`}
       >
-        {/* Row 1: Identity with breathing room + single 40px Star button */}
+        {/* Row 1: Identity + Category Badges + single 40px Star button */}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <button
             type="button"
             onClick={() => onSelectWallet(wallet.address)}
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer min-h-[40px]"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer min-h-[42px]"
           >
             <span className="w-[34px] h-[34px] rounded-[8px] bg-surface-elevated border border-white/[0.08] flex items-center justify-center text-[10.5px] font-semibold text-text-body num-mono shrink-0">
               {getInitials(wallet.label, wallet.address)}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="text-[13.5px] font-semibold text-text-primary truncate">
                   {wallet.label}
@@ -889,8 +904,11 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                   </span>
                 ) : null}
               </div>
-              <div className="text-[11px] text-text-muted num-mono truncate">
-                {shortenAddress(wallet.address, 6, 4)}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[11px] text-text-muted num-mono shrink-0">
+                  {shortenAddress(wallet.address, 5, 4)}
+                </span>
+                {renderCategoryBadges(walletCats, 2)}
               </div>
             </div>
           </button>
@@ -1024,8 +1042,8 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
   const mobileItems = mobileVirtualizer.getVirtualItems();
 
   return (
-    <div className="space-y-3.5 min-w-0">
-      {/* Compact Header + Live Filtered Totals Inline (No duplicate Export/Import button!) */}
+    <div className="space-y-3 min-w-0">
+      {/* Compact Header + Live Filtered Totals Inline */}
       <div className="flex flex-wrap items-end justify-between gap-2.5">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
@@ -1033,7 +1051,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
               Daftar Wallet
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-surface-elevated border border-border-default text-[11px] font-medium text-text-secondary num-mono">
-              {filteredRows.length}/{visibleBaseWallets.length}
+              {filteredRows.length}/{sectionBaseWallets.length}
             </span>
             {mmHiddenCount > 0 ? (
               <button
@@ -1066,28 +1084,135 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
         </div>
       </div>
 
-      {/* Combinable 1-Click Smart Filter Chips (40px tap height on mobile!) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-        <button
-          type="button"
-          aria-pressed={isAllChipActive}
-          onClick={handleResetAll}
-          className={`h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            isAllChipActive
-              ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
-              : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
-          }`}
+      {/* Row 1: Dynamic Section Tabs (`Semua`, `Dibintangi`, + User Custom Categories + `+ Kategori`) */}
+      <div className="flex items-center gap-1.5 min-w-0">
+        <div
+          role="tablist"
+          aria-label="Section kategori wallet"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 min-w-0 flex-1"
         >
-          <span>Semua</span>
-          <span
-            className={`text-[10.5px] num-mono ${
-              isAllChipActive ? 'text-[#0B0B0D]/70 font-semibold' : 'text-text-muted'
+          {/* Built-in: Semua */}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={resolvedSectionId === 'ALL'}
+            onClick={() => onChangeSection('ALL')}
+            className={`h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              resolvedSectionId === 'ALL'
+                ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
             }`}
           >
-            {presetCounts.all}
-          </span>
-        </button>
+            <span>Semua</span>
+            <span
+              className={`text-[10.5px] num-mono ${
+                resolvedSectionId === 'ALL' ? 'text-[#0B0B0D]/70 font-semibold' : 'text-text-muted'
+              }`}
+            >
+              {sectionCounts.all}
+            </span>
+          </button>
 
+          {/* Built-in: Dibintangi */}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={resolvedSectionId === 'PINNED'}
+            onClick={() => onChangeSection('PINNED')}
+            className={`h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              resolvedSectionId === 'PINNED'
+                ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
+            }`}
+          >
+            <Star
+              className={`w-3 h-3 shrink-0 ${
+                resolvedSectionId === 'PINNED'
+                  ? 'text-[#B45309] fill-[#B45309]'
+                  : 'text-risk-med fill-risk-med'
+              }`}
+              aria-hidden="true"
+            />
+            <span>Dibintangi</span>
+            <span
+              className={`text-[10.5px] num-mono ${
+                resolvedSectionId === 'PINNED'
+                  ? 'text-[#0B0B0D]/70 font-semibold'
+                  : 'text-text-muted'
+              }`}
+            >
+              {sectionCounts.pinned}
+            </span>
+          </button>
+
+          {/* 100% Dynamic User-Created Categories (Unified Neutral Matte Style) */}
+          {categories.map((cat) => {
+            const active = resolvedSectionId === cat.id;
+            const count = sectionCounts.byCategory.get(cat.id) ?? 0;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onChangeSection(cat.id)}
+                className={`h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                    : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
+                }`}
+              >
+                <span className="max-w-[140px] truncate">{cat.name}</span>
+                <span
+                  className={`text-[10.5px] num-mono ${
+                    active ? 'text-[#0B0B0D]/70 font-semibold' : 'text-text-muted'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+
+          {/* `+ Kategori` CTA right in the section bar */}
+          <button
+            type="button"
+            onClick={onOpenCreateCategory}
+            data-testid="add-category-btn"
+            className="h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border border-dashed border-white/[0.18] hover:border-border-strong bg-transparent hover:bg-surface-panel text-[12px] font-medium text-text-secondary hover:text-text-primary inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FolderPlus className="w-3.5 h-3.5 text-text-muted shrink-0" aria-hidden="true" />
+            <span>+ Kategori</span>
+          </button>
+
+          {/* Quick edit for active custom category or manage all categories */}
+          {activeCustomCategory ? (
+            <button
+              type="button"
+              onClick={() => onOpenEditCategory(activeCustomCategory.id)}
+              title={`Edit & isi wallet kategori ${activeCustomCategory.name}`}
+              aria-label={`Edit kategori ${activeCustomCategory.name}`}
+              className="h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border border-border-default bg-surface-frame hover:bg-surface-elevated text-[12px] font-medium text-text-secondary hover:text-text-primary inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Edit Kategori</span>
+            </button>
+          ) : categories.length > 0 ? (
+            <button
+              type="button"
+              onClick={onOpenManageCategories}
+              title="Kelola semua kategori buatan Anda"
+              aria-label="Kelola kategori"
+              className="h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border border-border-default bg-surface-frame hover:bg-surface-elevated text-[12px] font-medium text-text-muted hover:text-text-primary inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span>Kelola</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Row 2: Combinable Smart Filter Presets (matched scale to Row 1 section tabs) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         <button
           type="button"
           aria-pressed={isWhaleChipActive}
@@ -1108,29 +1233,6 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
             }`}
           >
             {presetCounts.whale}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={effectivePinnedOnly}
-          onClick={handleTogglePinnedChip}
-          className={`h-[38px] md:h-[32px] px-3.5 md:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            effectivePinnedOnly
-              ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
-              : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
-          }`}
-        >
-          {!effectivePinnedOnly ? (
-            <span className="w-1.5 h-1.5 rounded-full bg-risk-med" aria-hidden="true" />
-          ) : null}
-          <span>Dibintangi</span>
-          <span
-            className={`text-[10.5px] num-mono ${
-              effectivePinnedOnly ? 'text-[#0B0B0D]/70 font-semibold' : 'text-text-muted'
-            }`}
-          >
-            {presetCounts.pinned}
           </span>
         </button>
 
@@ -1190,6 +1292,17 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
           <span>Lagi Rugi</span>
           <span className="text-[10.5px] num-mono opacity-75">{presetCounts.loss}</span>
         </button>
+
+        {hasSecondaryFilter ? (
+          <button
+            type="button"
+            onClick={handleResetSecondaryFilters}
+            className="h-[38px] md:h-[32px] px-3 rounded-full text-[12px] font-medium text-text-muted hover:text-text-primary inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Reset</span>
+          </button>
+        ) : null}
       </div>
 
       {/* Main Full-Window Screener Workspace */}
@@ -1229,7 +1342,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
             </button>
           </div>
 
-          {/* Desktop Control Ribbon (md+ — UNCHANGED!) */}
+          {/* Desktop Control Ribbon (md+) */}
           <div className="hidden md:flex flex-col lg:flex-row lg:items-center gap-2">
             {/* Search Input — searches label, address, note, tag, AND active position coins */}
             <SearchInput
@@ -1241,13 +1354,13 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
               containerClassName="w-full lg:flex-1 lg:max-w-[340px]"
             />
 
-            {/* Right Control Group: PnL Period + Filter Popover + Sort */}
+            {/* Right Control Group: Section PnL Period + Filter Popover + Section Sort */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 lg:ml-auto">
               {onChangePnlBasis ? (
                 <div className="inline-flex items-center gap-1">
                   <div
                     role="group"
-                    aria-label="Pilih periode basis PnL"
+                    aria-label="Pilih periode basis PnL untuk section ini"
                     className="inline-flex items-center rounded-full bg-surface-input border border-border-default p-0.5"
                   >
                     {PNL_BASIS_OPTIONS.map((opt) => {
@@ -1258,7 +1371,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                           type="button"
                           aria-pressed={active}
                           onClick={() => onChangePnlBasis(opt.value)}
-                          className={`h-[26px] px-2 sm:px-2.5 rounded-full text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`h-[28px] px-2.5 rounded-full text-[12px] transition-colors cursor-pointer whitespace-nowrap ${
                             active
                               ? 'bg-surface-elevated text-text-primary font-semibold'
                               : 'text-text-muted hover:text-text-primary'
@@ -1274,7 +1387,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                     <InfoTooltip
                       label="Beda uPnL Aktif dan PnL 7D/30D/All-Time"
                       align="center"
-                      content="uPnL Aktif menghitung untung/rugi berjalan dari posisi perp yang masih terbuka. 7D, 30D, dan All-Time memakai riwayat PnL kumulatif akun dari Hyperliquid."
+                      content="uPnL Aktif menghitung untung/rugi berjalan dari posisi perp yang masih terbuka. 7D, 30D, dan All-Time memakai riwayat PnL kumulatif akun dari Hyperliquid. Disimpan mandiri untuk tiap section."
                     />
                   </span>
 
@@ -1282,13 +1395,13 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                     <button
                       type="button"
                       onClick={onRefreshPortfolios}
-                      title={`Segarkan cache ${pnlMeta.label} (${presetCounts.pnlLoaded}/${visibleBaseWallets.length} termuat)`}
+                      title={`Segarkan cache ${pnlMeta.label} (${presetCounts.pnlLoaded}/${sectionBaseWallets.length} termuat)`}
                       aria-label={`Segarkan cache ${pnlMeta.label}`}
                       className="h-[30px] px-2 rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default text-[10.5px] text-text-muted hover:text-text-primary inline-flex items-center gap-1 num-mono cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" aria-hidden="true" />
                       <span className="hidden sm:inline">
-                        {presetCounts.pnlLoaded}/{visibleBaseWallets.length}
+                        {presetCounts.pnlLoaded}/{sectionBaseWallets.length}
                       </span>
                     </button>
                   ) : null}
@@ -1301,7 +1414,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                   type="button"
                   onClick={() => setFilterPopoverOpen((p) => !p)}
                   aria-expanded={filterPopoverOpen}
-                  className={`h-[32px] px-3 rounded-full border text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`h-[34px] px-3 rounded-full border text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     filterPopoverOpen || advancedFilterCount > 0
                       ? 'bg-surface-elevated border-white/[0.18] text-text-primary'
                       : 'bg-surface-input hover:bg-surface-elevated border-border-default text-text-secondary hover:text-text-primary'
@@ -1326,13 +1439,13 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                       <span className="text-[12.5px] font-semibold text-text-primary">
                         Filter Lanjutan
                       </span>
-                      {hasAnyFilter ? (
+                      {hasSecondaryFilter ? (
                         <button
                           type="button"
-                          onClick={handleResetAll}
+                          onClick={handleResetSecondaryFilters}
                           className="text-[11px] font-medium text-accent-blue hover:underline cursor-pointer"
                         >
-                          Reset semua
+                          Reset filter
                         </button>
                       ) : null}
                     </div>
@@ -1474,16 +1587,13 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                         </span>
                         <div className="flex flex-wrap gap-1.5 max-h-[92px] overflow-y-auto">
                           {availableTags.map(({ tag, count }) => {
-                            const active =
-                              selectedTag?.toLowerCase() === tag.toLowerCase();
+                            const active = selectedTag?.toLowerCase() === tag.toLowerCase();
                             return (
                               <button
                                 key={tag}
                                 type="button"
                                 aria-pressed={active}
-                                onClick={() =>
-                                  setSelectedTag(active ? null : tag)
-                                }
+                                onClick={() => setSelectedTag(active ? null : tag)}
                                 className={`px-2 py-1 rounded-[6px] text-[11px] border inline-flex items-center gap-1 transition-colors cursor-pointer ${
                                   active
                                     ? 'bg-accent-brand-dim border-accent-brand-border text-accent-blue font-semibold'
@@ -1499,7 +1609,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                       </div>
                     ) : null}
 
-                    {/* Market Maker Toggle (Crucial for Mobile ~390px!) */}
+                    {/* Market Maker Toggle */}
                     {onToggleExcludeMarketMakers ? (
                       <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-2">
                         <div className="min-w-0">
@@ -1532,17 +1642,21 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                 ) : null}
               </div>
 
-              {/* Sort Dropdown + Direction Toggle */}
-              <div className="inline-flex items-center gap-1 ml-auto sm:ml-0">
+              {/* Section-Independent Sort Dropdown + Direction Toggle */}
+              <div className="inline-flex items-center gap-1.5 ml-auto sm:ml-0">
                 <div className="relative inline-flex items-center">
                   <select
                     value={sortBy}
                     onChange={(e) => onChangeSortBy(e.target.value as WatchlistSortMode)}
-                    aria-label="Urutkan watchlist"
-                    className="appearance-none h-[32px] pl-3 pr-7 rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default text-[16px] sm:text-[11.5px] font-medium text-text-body cursor-pointer"
+                    aria-label="Urutkan section saat ini"
+                    className="appearance-none h-[34px] pl-3 pr-8 rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default text-[16px] sm:text-[12px] font-medium text-text-body cursor-pointer"
                   >
                     {SORT_KEYS.map((key) => (
-                      <option key={key} value={key} className="bg-surface-panel text-text-primary">
+                      <option
+                        key={key}
+                        value={key}
+                        className="bg-surface-panel text-text-primary"
+                      >
                         Urut: {getWatchlistSortLabel(key, pnlBasis)}
                       </option>
                     ))}
@@ -1564,7 +1678,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                       : 'Urutan: Terendah ke Tertinggi'
                   }
                   aria-label="Balik urutan"
-                  className="h-[32px] w-[32px] rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default flex items-center justify-center text-text-secondary hover:text-text-primary cursor-pointer shrink-0"
+                  className="h-[34px] w-[34px] rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default flex items-center justify-center text-text-secondary hover:text-text-primary cursor-pointer shrink-0"
                 >
                   {sortDirection === 'desc' ? (
                     <ArrowDownWideNarrow className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1576,7 +1690,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
             </div>
           </div>
 
-          {/* Only show extra filter chips for non-preset custom filters (no redundant 3rd bar!) */}
+          {/* Only show extra filter chips for non-preset custom filters */}
           {advancedFilterCount > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
               {minEquityUsd > 0 && minEquityUsd !== whaleThresholdUsd ? (
@@ -1616,7 +1730,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
               ) : null}
               <button
                 type="button"
-                onClick={handleResetAll}
+                onClick={handleResetSecondaryFilters}
                 className="ml-auto inline-flex items-center gap-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
@@ -1626,36 +1740,85 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
           ) : null}
         </div>
 
-        {/* Virtualized Results Table (Single-window scroll — no inner scrollbar trap!) */}
+        {/* Virtualized Flat Results Table (Single-window scroll — no forced pinned divider!) */}
         {filteredRows.length === 0 ? (
           <div className="px-6 py-16 text-center space-y-3">
-            <p className="text-[14px] font-semibold text-text-primary">
-              Tidak ada wallet cocok dengan filter saat ini
-            </p>
-            <p className="text-[12px] text-text-muted max-w-[400px] mx-auto">
-              Coba klik &ldquo;Semua&rdquo;, kurangi kombinasi filter aktif, atau periksa apakah
-              wallet yang dicari bertag MM saat mode Tanpa MM menyala.
-            </p>
-            <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
-              <Button variant="secondary" size="sm" onClick={handleResetAll}>
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Filter</span>
-              </Button>
-              {mmHiddenCount > 0 && onToggleExcludeMarketMakers ? (
-                <Button variant="ghost" size="sm" onClick={onToggleExcludeMarketMakers}>
-                  <ShieldOff className="w-3.5 h-3.5" />
-                  <span>Tampilkan {mmHiddenCount} MM</span>
-                </Button>
-              ) : null}
-            </div>
+            {activeCustomCategory && sectionBaseWallets.length === 0 ? (
+              <>
+                <p className="text-[14px] font-semibold text-text-primary">
+                  Kategori &ldquo;{activeCustomCategory.name}&rdquo; belum berisi wallet
+                </p>
+                <p className="text-[12px] text-text-muted max-w-[400px] mx-auto">
+                  Pilih banyak wallet sekaligus lewat daftar centang cepat untuk mengisi kategori
+                  ini.
+                </p>
+                <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => onOpenEditCategory(activeCustomCategory.id)}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Pilih Wallet ke Kategori Ini</span>
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => onChangeSection('ALL')}>
+                    <span>Lihat Semua Wallet</span>
+                  </Button>
+                </div>
+              </>
+            ) : resolvedSectionId === 'PINNED' && sectionBaseWallets.length === 0 ? (
+              <>
+                <p className="text-[14px] font-semibold text-text-primary">
+                  Belum ada wallet yang dibintangi
+                </p>
+                <p className="text-[12px] text-text-muted max-w-[400px] mx-auto">
+                  Klik ikon bintang pada wallet mana pun di section Semua untuk menandai wallet
+                  prioritas Anda.
+                </p>
+                <div className="pt-1">
+                  <Button variant="secondary" size="sm" onClick={() => onChangeSection('ALL')}>
+                    <span>Buka Section Semua</span>
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-[14px] font-semibold text-text-primary">
+                  Tidak ada wallet cocok dengan filter saat ini
+                </p>
+                <p className="text-[12px] text-text-muted max-w-[400px] mx-auto">
+                  Coba reset kombinasi filter aktif, pindah ke section &ldquo;Semua&rdquo;, atau
+                  periksa apakah wallet bertag MM saat mode Tanpa MM menyala.
+                </p>
+                <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
+                  {hasSecondaryFilter ? (
+                    <Button variant="secondary" size="sm" onClick={handleResetSecondaryFilters}>
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Filter</span>
+                    </Button>
+                  ) : null}
+                  {resolvedSectionId !== 'ALL' ? (
+                    <Button variant="ghost" size="sm" onClick={() => onChangeSection('ALL')}>
+                      <span>Lihat Semua</span>
+                    </Button>
+                  ) : null}
+                  {mmHiddenCount > 0 && onToggleExcludeMarketMakers ? (
+                    <Button variant="ghost" size="sm" onClick={onToggleExcludeMarketMakers}>
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      <span>Tampilkan {mmHiddenCount} MM</span>
+                    </Button>
+                  ) : null}
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="min-w-0">
-            {/* Desktop Full-Window Virtualized Table (md+) */}
+            {/* Desktop Full-Window Virtualized Flat Table (md+) */}
             <div className="hidden md:block">
               <div className="px-4 sm:px-5 py-2.5 bg-surface-plot/70 border-b border-white/[0.06] flex items-center text-[11px] font-medium text-text-muted">
                 {onTogglePin ? <span className="w-9 shrink-0" /> : null}
-                <div className="flex-1 min-w-0 grid grid-cols-[minmax(0,1.7fr)_minmax(150px,1.15fr)_minmax(108px,0.85fr)_minmax(130px,0.95fr)_minmax(130px,1fr)] gap-3.5 items-center">
+                <div className="flex-1 min-w-0 grid grid-cols-[minmax(0,1.75fr)_minmax(150px,1.1fr)_minmax(108px,0.85fr)_minmax(130px,0.95fr)_minmax(130px,1fr)] gap-3.5 items-center">
                   <span>Wallet</span>
                   <span>Posisi Utama &amp; Bias</span>
                   <button
@@ -1706,10 +1869,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                 <span className="w-[74px] text-right shrink-0">Aksi</span>
               </div>
 
-              <div
-                ref={desktopListRef}
-                data-testid="wallet-directory-virtual-desktop"
-              >
+              <div ref={desktopListRef} data-testid="wallet-directory-virtual-desktop">
                 {desktopItems.length > 0 ? (
                   <div
                     style={{
@@ -1719,11 +1879,11 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                     }}
                   >
                     {desktopItems.map((vItem) => {
-                      const item = displayItems[vItem.index];
-                      if (!item) return null;
+                      const row = filteredRows[vItem.index];
+                      if (!row) return null;
                       return (
                         <div
-                          key={item.key}
+                          key={row.wallet.address}
                           style={{
                             position: 'absolute',
                             top: 0,
@@ -1733,33 +1893,24 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                             transform: `translateY(${vItem.start - desktopVirtualizer.options.scrollMargin}px)`,
                           }}
                         >
-                          {item.kind === 'section'
-                            ? renderSectionDivider(item)
-                            : renderDesktopRow(item.row)}
+                          {renderDesktopRow(row)}
                         </div>
                       );
                     })}
                   </div>
                 ) : (
                   <div>
-                    {displayItems.map((item) => (
-                      <div key={item.key}>
-                        {item.kind === 'section'
-                          ? renderSectionDivider(item)
-                          : renderDesktopRow(item.row)}
-                      </div>
+                    {filteredRows.map((row) => (
+                      <div key={row.wallet.address}>{renderDesktopRow(row)}</div>
                     ))}
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Mobile Full-Window Virtualized Stacked Cards (< md, zero horizontal overflow at 390px) */}
+            {/* Mobile Full-Window Virtualized Flat Stacked Cards (< md, zero horizontal overflow) */}
             <div className="md:hidden">
-              <div
-                ref={mobileListRef}
-                data-testid="wallet-directory-virtual-mobile"
-              >
+              <div ref={mobileListRef} data-testid="wallet-directory-virtual-mobile">
                 {mobileItems.length > 0 ? (
                   <div
                     style={{
@@ -1769,11 +1920,11 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                     }}
                   >
                     {mobileItems.map((vItem) => {
-                      const item = displayItems[vItem.index];
-                      if (!item) return null;
+                      const row = filteredRows[vItem.index];
+                      if (!row) return null;
                       return (
                         <div
-                          key={`mob:${item.key}`}
+                          key={`mob:${row.wallet.address}`}
                           style={{
                             position: 'absolute',
                             top: 0,
@@ -1783,21 +1934,15 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                             transform: `translateY(${vItem.start - mobileVirtualizer.options.scrollMargin}px)`,
                           }}
                         >
-                          {item.kind === 'section'
-                            ? renderSectionDivider(item)
-                            : renderMobileCard(item.row)}
+                          {renderMobileCard(row)}
                         </div>
                       );
                     })}
                   </div>
                 ) : (
                   <div>
-                    {displayItems.map((item) => (
-                      <div key={`mob:${item.key}`}>
-                        {item.kind === 'section'
-                          ? renderSectionDivider(item)
-                          : renderMobileCard(item.row)}
-                      </div>
+                    {filteredRows.map((row) => (
+                      <div key={`mob:${row.wallet.address}`}>{renderMobileCard(row)}</div>
                     ))}
                   </div>
                 )}
@@ -1807,7 +1952,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
         )}
       </section>
 
-      {/* Mobile Dedicated Filter, PnL Period & Sort Bottom Sheet (< md ONLY!) */}
+      {/* Mobile Dedicated Filter, PnL Period & Sort Bottom Sheet (< md ONLY) */}
       {mobileSheetOpen ? (
         <div
           role="dialog"
@@ -1820,7 +1965,10 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
             onClick={(e) => e.stopPropagation()}
             className="w-full rounded-t-[18px] bg-[#15151A] border-t border-white/[0.12] flex flex-col max-h-[86dvh] overflow-hidden shadow-2xl"
           >
-            <div className="pt-2.5 pb-1 flex justify-center bg-rail shrink-0" aria-hidden="true">
+            <div
+              className="pt-2.5 pb-1 flex justify-center bg-rail shrink-0"
+              aria-hidden="true"
+            >
               <span className="w-10 h-1 rounded-full bg-white/[0.2]" />
             </div>
 
@@ -1839,11 +1987,13 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
             </div>
 
             <div className="px-4 py-4 space-y-5 overflow-y-auto overscroll-contain">
-              {/* 1. Periode PnL */}
+              {/* 1. Periode PnL (Independent per section) */}
               {onChangePnlBasis ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-[12px]">
-                    <span className="font-medium text-text-body">Periode PnL</span>
+                    <span className="font-medium text-text-body">
+                      Periode PnL (Section Ini)
+                    </span>
                     {pnlBasis !== 'activeUPnl' && isLeader && onRefreshPortfolios ? (
                       <button
                         type="button"
@@ -1852,7 +2002,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                       >
                         <RefreshCw className="w-3 h-3" aria-hidden="true" />
                         <span>
-                          Segarkan ({presetCounts.pnlLoaded}/{visibleBaseWallets.length})
+                          Segarkan ({presetCounts.pnlLoaded}/{sectionBaseWallets.length})
                         </span>
                       </button>
                     ) : null}
@@ -1880,9 +2030,11 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                 </div>
               ) : null}
 
-              {/* 2. Urutkan & Arah */}
+              {/* 2. Urutkan & Arah (Independent per section) */}
               <div className="space-y-2">
-                <span className="block text-[12px] font-medium text-text-body">Urutkan</span>
+                <span className="block text-[12px] font-medium text-text-body">
+                  Urutkan (Section Ini)
+                </span>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1 min-w-0">
                     <select
@@ -1892,7 +2044,11 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                       className="w-full appearance-none h-[42px] pl-3.5 pr-8 rounded-[10px] bg-surface-input border border-border-default text-[16px] text-text-primary cursor-pointer"
                     >
                       {SORT_KEYS.map((key) => (
-                        <option key={key} value={key} className="bg-surface-panel text-text-primary">
+                        <option
+                          key={key}
+                          value={key}
+                          className="bg-surface-panel text-text-primary"
+                        >
                           {getWatchlistSortLabel(key, pnlBasis)}
                         </option>
                       ))}
@@ -1992,7 +2148,7 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
                 </div>
               </div>
 
-              {/* 4. Jenis Pasar & Status PnL */}
+              {/* 4. Jenis Pasar */}
               <div className="space-y-2">
                 <span className="block text-[12px] font-medium text-text-body">Jenis Pasar</span>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -2081,11 +2237,11 @@ export const WalletDirectoryView = memo(function WalletDirectoryView({
             </div>
 
             <div className="px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-rail border-t border-white/[0.08] flex items-center gap-2.5 shrink-0">
-              {hasAnyFilter ? (
+              {hasSecondaryFilter ? (
                 <Button
                   variant="secondary"
                   size="md"
-                  onClick={handleResetAll}
+                  onClick={handleResetSecondaryFilters}
                   className="h-[44px] px-4"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />

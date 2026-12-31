@@ -1,11 +1,13 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { BarChart3, ChevronDown, ChevronRight, ShieldOff } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronRight, ShieldOff, Star } from 'lucide-react';
 import {
   computeCoinConsensus,
   computeOverviewKpis,
+  walletHasCategory,
   type CoinConsensusResult,
   type OverviewKpis,
   type SpotMetaLookup,
+  type WalletCategory,
 } from '../../domain';
 import type {
   WalletSnapshotRecord,
@@ -26,7 +28,7 @@ import {
 } from '../ui/Primitives';
 
 type ConsensusMarketTab = 'perp' | 'spot';
-type ConsensusWalletScope = 'ALL' | 'WHALE' | 'PINNED';
+type ConsensusWalletScope = 'ALL' | 'WHALE' | 'PINNED' | string;
 type PerpDirectionFilter = 'ALL' | 'LONG' | 'SHORT' | 'HIP3';
 type PerpCoinSortKey = 'exposure' | 'bias' | 'wallets';
 type SpotTokenSortKey = 'absNet' | 'accumulation' | 'distribution' | 'wallets';
@@ -45,6 +47,7 @@ const PERP_FILTER_CHIPS: ReadonlyArray<{ id: PerpDirectionFilter; label: string 
 
 export interface ConsensusPageProps {
   wallets: readonly WatchlistWalletRecord[];
+  categories?: readonly WalletCategory[];
   snapshots: readonly WalletSnapshotRecord[];
   spotLookup?: SpotMetaLookup | null;
   kpis: OverviewKpis;
@@ -67,6 +70,7 @@ export interface ConsensusPageProps {
  */
 export const ConsensusPage = memo(function ConsensusPage({
   wallets,
+  categories = [],
   snapshots,
   spotLookup = null,
   kpis,
@@ -87,6 +91,13 @@ export const ConsensusPage = memo(function ConsensusPage({
   const [spotSort, setSpotSort] = useState<SpotTokenSortKey>('absNet');
   const [drawerTarget, setDrawerTarget] = useState<ConsensusDrawerTarget | null>(null);
 
+  const resolvedScope: ConsensusWalletScope = useMemo(() => {
+    if (walletScope === 'ALL' || walletScope === 'WHALE' || walletScope === 'PINNED') {
+      return walletScope;
+    }
+    return categories.some((c) => c.id === walletScope) ? walletScope : 'ALL';
+  }, [walletScope, categories]);
+
   const snapshotByAddr = useMemo(() => {
     const map = new Map<string, WalletSnapshotRecord>();
     for (const s of snapshots) {
@@ -98,6 +109,7 @@ export const ConsensusPage = memo(function ConsensusPage({
   const scopeCounts = useMemo(() => {
     let whale = 0;
     let pinned = 0;
+    const byCategory = new Map<string, number>();
     for (const w of wallets) {
       if (w.pinned) pinned++;
       const snap = snapshotByAddr.get(w.address.trim().toLowerCase());
@@ -108,15 +120,19 @@ export const ConsensusPage = memo(function ConsensusPage({
       ) {
         whale++;
       }
+      for (const catId of w.categoryIds ?? []) {
+        byCategory.set(catId, (byCategory.get(catId) ?? 0) + 1);
+      }
     }
-    return { all: wallets.length, whale, pinned };
+    return { all: wallets.length, whale, pinned, byCategory };
   }, [wallets, snapshotByAddr, whaleThresholdUsd]);
 
   const scopedWallets = useMemo(() => {
-    if (walletScope === 'PINNED') {
+    if (resolvedScope === 'ALL') return wallets;
+    if (resolvedScope === 'PINNED') {
       return wallets.filter((w) => w.pinned);
     }
-    if (walletScope === 'WHALE') {
+    if (resolvedScope === 'WHALE') {
       return wallets.filter((w) => {
         const snap = snapshotByAddr.get(w.address.trim().toLowerCase());
         return Boolean(
@@ -126,27 +142,27 @@ export const ConsensusPage = memo(function ConsensusPage({
         );
       });
     }
-    return wallets;
-  }, [wallets, walletScope, snapshotByAddr, whaleThresholdUsd]);
+    return wallets.filter((w) => walletHasCategory(w, resolvedScope));
+  }, [wallets, resolvedScope, snapshotByAddr, whaleThresholdUsd]);
 
   const activeKpis = useMemo(() => {
-    if (walletScope === 'ALL') return kpis;
+    if (resolvedScope === 'ALL') return kpis;
     return computeOverviewKpis({
       wallets: scopedWallets,
       snapshots,
       excludeMarketMakers,
       spotLookup,
     });
-  }, [walletScope, kpis, scopedWallets, snapshots, excludeMarketMakers, spotLookup]);
+  }, [resolvedScope, kpis, scopedWallets, snapshots, excludeMarketMakers, spotLookup]);
 
   const activeConsensus = useMemo(() => {
-    if (walletScope === 'ALL') return consensus;
+    if (resolvedScope === 'ALL') return consensus;
     return computeCoinConsensus({
       wallets: scopedWallets,
       snapshots,
       excludeMarketMakers,
     });
-  }, [walletScope, consensus, scopedWallets, snapshots, excludeMarketMakers]);
+  }, [resolvedScope, consensus, scopedWallets, snapshots, excludeMarketMakers]);
 
   useEffect(() => {
     if (!initialCoin) return;
@@ -253,21 +269,21 @@ export const ConsensusPage = memo(function ConsensusPage({
           </span>
         </div>
 
-        {/* Scope Pills + Accessible Tanpa MM Toggle (works cleanly on mobile ~390px!) */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Scope Pills (Built-in + All User-Created Categories) + Accessible Tanpa MM Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div
             role="group"
             aria-label="Cakupan wallet Konsensus Pasar"
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full min-w-0 flex-1 pb-0.5"
           >
             {(
               [
-                { id: 'ALL', label: 'Semua', count: scopeCounts.all },
-                { id: 'WHALE', label: `Whale ≥ ${whaleLabel}`, count: scopeCounts.whale },
-                { id: 'PINNED', label: 'Dibintangi', count: scopeCounts.pinned },
+                { id: 'ALL', label: 'Semua', count: scopeCounts.all, isPinned: false },
+                { id: 'WHALE', label: `Whale ≥ ${whaleLabel}`, count: scopeCounts.whale, isPinned: false },
+                { id: 'PINNED', label: 'Dibintangi', count: scopeCounts.pinned, isPinned: true },
               ] as const
             ).map((opt) => {
-              const active = walletScope === opt.id;
+              const active = resolvedScope === opt.id;
               return (
                 <button
                   key={opt.id}
@@ -280,6 +296,14 @@ export const ConsensusPage = memo(function ConsensusPage({
                       : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
                   }`}
                 >
+                  {opt.isPinned ? (
+                    <Star
+                      className={`w-3 h-3 shrink-0 ${
+                        active ? 'text-[#B45309] fill-[#B45309]' : 'text-risk-med fill-risk-med'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  ) : null}
                   <span>{opt.label}</span>
                   <span
                     className={`text-[10.5px] num-mono ${
@@ -287,6 +311,33 @@ export const ConsensusPage = memo(function ConsensusPage({
                     }`}
                   >
                     {opt.count}
+                  </span>
+                </button>
+              );
+            })}
+
+            {categories.map((cat) => {
+              const active = resolvedScope === cat.id;
+              const count = scopeCounts.byCategory.get(cat.id) ?? 0;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setWalletScope(cat.id)}
+                  className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                      : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
+                  }`}
+                >
+                  <span className="max-w-[140px] truncate">{cat.name}</span>
+                  <span
+                    className={`text-[10.5px] num-mono ${
+                      active ? 'text-[#0B0B0D]/70 font-semibold' : 'text-text-muted'
+                    }`}
+                  >
+                    {count}
                   </span>
                 </button>
               );
@@ -299,7 +350,7 @@ export const ConsensusPage = memo(function ConsensusPage({
             role="switch"
             aria-checked={excludeMarketMakers}
             onClick={onToggleExcludeMarketMakers}
-            className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border inline-flex items-center gap-1.5 text-[12px] sm:text-[11.5px] font-medium transition-colors cursor-pointer shrink-0 ${
+            className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer shrink-0 ${
               excludeMarketMakers
                 ? 'bg-accent-brand-dim border-accent-brand-border text-text-primary'
                 : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-muted hover:text-text-primary'
@@ -382,7 +433,7 @@ export const ConsensusPage = memo(function ConsensusPage({
                 onChange={setMarketTab}
                 ariaLabel="Pilih pasar konsensus"
                 mode="tabs"
-                size="xs"
+                size="sm"
                 accentActive
               />
             </div>
@@ -393,8 +444,8 @@ export const ConsensusPage = memo(function ConsensusPage({
                 onValueChange={setSearchQuery}
                 placeholder="Cari koin atau token…"
                 aria-label="Cari koin konsensus"
-                size="xs"
-                containerClassName="w-full sm:w-[210px]"
+                size="sm"
+                containerClassName="w-full sm:w-[220px]"
               />
 
               {marketTab === 'perp' ? (
@@ -403,7 +454,7 @@ export const ConsensusPage = memo(function ConsensusPage({
                     value={perpSort}
                     onChange={(e) => setPerpSort(e.target.value as PerpCoinSortKey)}
                     aria-label="Urutkan daftar koin Perp"
-                    className="w-full sm:w-auto appearance-none h-[40px] sm:h-[30px] pl-3.5 sm:pl-3 pr-8 sm:pr-7 rounded-full bg-surface-input border border-border-default text-[16px] sm:text-[11.5px] font-medium text-text-body cursor-pointer"
+                    className="w-full sm:w-auto appearance-none h-[38px] sm:h-[34px] pl-3.5 sm:pl-3 pr-8 rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default text-[16px] sm:text-[12px] font-medium text-text-body cursor-pointer"
                   >
                     <option value="exposure" className="bg-surface-panel text-text-primary">
                       Urut: Eksposur Terbesar
@@ -426,7 +477,7 @@ export const ConsensusPage = memo(function ConsensusPage({
                     value={spotSort}
                     onChange={(e) => setSpotSort(e.target.value as SpotTokenSortKey)}
                     aria-label="Urutkan daftar token Spot"
-                    className="w-full sm:w-auto appearance-none h-[40px] sm:h-[30px] pl-3.5 sm:pl-3 pr-8 sm:pr-7 rounded-full bg-surface-input border border-border-default text-[16px] sm:text-[11.5px] font-medium text-text-body cursor-pointer"
+                    className="w-full sm:w-auto appearance-none h-[38px] sm:h-[34px] pl-3.5 sm:pl-3 pr-8 rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default text-[16px] sm:text-[12px] font-medium text-text-body cursor-pointer"
                   >
                     <option value="absNet" className="bg-surface-panel text-text-primary">
                       Urut: Arus Terbesar
@@ -456,7 +507,7 @@ export const ConsensusPage = memo(function ConsensusPage({
               <div
                 role="group"
                 aria-label="Filter arah bias atau pasar Perp"
-                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
               >
                 {PERP_FILTER_CHIPS.map((chip) => {
                   const active = perpFilter === chip.id;
@@ -466,7 +517,7 @@ export const ConsensusPage = memo(function ConsensusPage({
                       type="button"
                       aria-pressed={active}
                       onClick={() => setPerpFilter(chip.id)}
-                      className={`h-[34px] sm:h-[26px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         active
                           ? chip.id === 'LONG'
                             ? 'bg-[rgba(52,211,153,0.16)] border-perp-long/40 text-perp-long font-semibold'
@@ -474,8 +525,8 @@ export const ConsensusPage = memo(function ConsensusPage({
                               ? 'bg-[rgba(248,113,113,0.16)] border-perp-short/40 text-perp-short font-semibold'
                               : chip.id === 'HIP3'
                                 ? 'bg-[rgba(155,138,251,0.16)] border-hip3/40 text-hip3 font-semibold'
-                                : 'bg-surface-elevated border-white/[0.16] text-text-primary font-semibold'
-                          : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
+                                : 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                          : 'bg-surface-input hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
                       }`}
                     >
                       {chip.label}

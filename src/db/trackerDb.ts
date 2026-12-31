@@ -36,6 +36,8 @@ export interface WatchlistWalletRecord {
   label: string;
   note: string;
   tags: string[];
+  /** Optional user-created dynamic category IDs attached to this wallet. */
+  categoryIds?: string[];
   pinned: boolean;
   addedAt: number;
   sortOrder: number;

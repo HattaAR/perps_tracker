@@ -1,10 +1,15 @@
 import { memo, useMemo, useState } from 'react';
-import { Activity, ShieldAlert, ShieldOff } from 'lucide-react';
+import { Activity, ShieldAlert, ShieldOff, Star } from 'lucide-react';
 import {
+  isMarketMakerWallet,
   selectLiquidationRiskPositions,
+  walletHasCategory,
+  type ActivityFeedSortMode,
+  type LiquidationRiskSortMode,
   type OverviewKpis,
   type SpotMetaLookup,
   type UnifiedActivityItem,
+  type WalletCategory,
 } from '../../domain';
 import type {
   TrackerDatabase,
@@ -12,6 +17,7 @@ import type {
   WatchlistWalletRecord,
 } from '../../db/trackerDb';
 import type { DetailTabId } from '../../hooks/useSingleWalletData';
+import type { WalletSectionId } from '../../store/watchlistStore';
 import { formatCompactUsd } from '../../utils/format';
 import { OverviewLiqRiskTable } from '../overview/OverviewLiqRiskTable';
 import { OverviewUnifiedFeed } from '../overview/OverviewUnifiedFeed';
@@ -23,6 +29,13 @@ export interface ActivityRiskPageProps {
   activeTab: ActivityRiskTab;
   onChangeTab: (tab: ActivityRiskTab) => void;
   wallets: readonly WatchlistWalletRecord[];
+  categories: readonly WalletCategory[];
+  selectedCategoryFilter: WalletSectionId;
+  onChangeCategoryFilter: (sectionId: WalletSectionId) => void;
+  feedSortBy: ActivityFeedSortMode;
+  onChangeFeedSortBy: (sort: ActivityFeedSortMode) => void;
+  liqRiskSortBy: LiquidationRiskSortMode;
+  onChangeLiqRiskSortBy: (sort: LiquidationRiskSortMode) => void;
   snapshots: readonly WalletSnapshotRecord[];
   spotLookup: SpotMetaLookup | null;
   kpis: OverviewKpis;
@@ -43,14 +56,23 @@ export interface ActivityRiskPageProps {
 
 /**
  * Dedicated `Aktivitas & Risiko` Page:
- * - Card 1: High Risk count + Total At-Risk USD (`B1`) -> opens Liquidation Radar
- * - Card 2: Med Risk count + Total At-Risk USD -> opens Radar AND enables `Tampilkan Med` (`T10`)
- * - Card 3: Real interactive `Tanpa MM` switch card (`T10`, removes redundant toolbar button `T11`)
+ * - Dynamic wallet category selector (`Semua`, `Dibintangi`, + all user-created categories)
+ *   applied consistently to both `Feed Aktivitas` and `Radar Likuidasi` (and Risk Pulse summary)
+ * - Explicit persisted sort controls:
+ *   - `Feed Aktivitas`: `Terbaru` | `Nominal USD Terbesar`
+ *   - `Radar Likuidasi`: `Jarak Likuidasi Terdekat` | `Ukuran Posisi Terbesar`
  */
 export const ActivityRiskPage = memo(function ActivityRiskPage({
   activeTab,
   onChangeTab,
   wallets,
+  categories,
+  selectedCategoryFilter,
+  onChangeCategoryFilter,
+  feedSortBy,
+  onChangeFeedSortBy,
+  liqRiskSortBy,
+  onChangeLiqRiskSortBy,
   snapshots,
   spotLookup,
   kpis,
@@ -66,9 +88,50 @@ export const ActivityRiskPage = memo(function ActivityRiskPage({
 }: ActivityRiskPageProps) {
   const [includeMediumRisk, setIncludeMediumRisk] = useState(false);
 
+  const categoryIdSet = useMemo(
+    () => new Set(categories.map((c) => c.id)),
+    [categories],
+  );
+
+  const resolvedCategoryFilter: WalletSectionId =
+    selectedCategoryFilter === 'ALL' ||
+    selectedCategoryFilter === 'PINNED' ||
+    categoryIdSet.has(selectedCategoryFilter)
+      ? selectedCategoryFilter
+      : 'ALL';
+
+  // Counts shown in category picker reflect current Tanpa MM toggle consistently
+  const categoryCounts = useMemo(() => {
+    const base = excludeMarketMakers
+      ? wallets.filter((w) => !isMarketMakerWallet(w))
+      : wallets;
+    let pinned = 0;
+    const byCategory = new Map<string, number>();
+    for (const w of base) {
+      if (w.pinned) pinned++;
+      for (const id of w.categoryIds ?? []) {
+        byCategory.set(id, (byCategory.get(id) ?? 0) + 1);
+      }
+    }
+    return {
+      all: base.length,
+      pinned,
+      byCategory,
+    };
+  }, [wallets, excludeMarketMakers]);
+
+  // Wallets scoped by the selected category (applies to Risk Summary, Feed Aktivitas & Radar Likuidasi)
+  const categoryScopedWallets = useMemo(() => {
+    if (resolvedCategoryFilter === 'ALL') return wallets;
+    if (resolvedCategoryFilter === 'PINNED') {
+      return wallets.filter((w) => w.pinned);
+    }
+    return wallets.filter((w) => walletHasCategory(w, resolvedCategoryFilter));
+  }, [wallets, resolvedCategoryFilter]);
+
   const riskSummary = useMemo(() => {
     const allRisk = selectLiquidationRiskPositions({
-      wallets,
+      wallets: categoryScopedWallets,
       snapshots,
       includeMediumRisk: true,
       excludeMarketMakers,
@@ -87,7 +150,7 @@ export const ActivityRiskPage = memo(function ActivityRiskPage({
       }
     }
     return { high, med, highUsd, medUsd, total: allRisk.length };
-  }, [wallets, snapshots, excludeMarketMakers]);
+  }, [categoryScopedWallets, snapshots, excludeMarketMakers]);
 
   const handleSelectActivity = (item: UnifiedActivityItem) => {
     if (item.kind === 'TRANSFER') {
@@ -126,7 +189,7 @@ export const ActivityRiskPage = memo(function ActivityRiskPage({
         </div>
 
         <div className="rounded-[14px] bg-surface-panel border border-white/[0.075] grid grid-cols-2 sm:grid-cols-3 overflow-hidden">
-          {/* Card 1: High Liquidation Risk + Total At-Risk USD (`B1`) */}
+          {/* Card 1: High Liquidation Risk + Total At-Risk USD */}
           <button
             type="button"
             onClick={() => onChangeTab('risk')}
@@ -158,7 +221,7 @@ export const ActivityRiskPage = memo(function ActivityRiskPage({
             </div>
           </button>
 
-          {/* Card 2: Med Liquidation Risk — automatically enables `Tampilkan Med` on click (`T10`) */}
+          {/* Card 2: Med Liquidation Risk */}
           <button
             type="button"
             onClick={() => {
@@ -186,7 +249,7 @@ export const ActivityRiskPage = memo(function ActivityRiskPage({
             </div>
           </button>
 
-          {/* Card 3: Genuine Interactive Market Maker Toggle (`T10`, `T11`) */}
+          {/* Card 3: Genuine Interactive Market Maker Toggle */}
           <button
             type="button"
             role="switch"
@@ -230,56 +293,152 @@ export const ActivityRiskPage = memo(function ActivityRiskPage({
 
       {/* Main Feed / Liquidation Panel */}
       <section className="rounded-[18px] bg-surface-panel border border-white/[0.075] overflow-hidden min-w-0">
-        <div className="px-4 sm:px-5 py-3 border-b border-white/[0.07] bg-surface-frame/70 flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Tab Aktivitas dan Risiko"
-            className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-full bg-surface-input border border-border-default p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'feed'}
-              onClick={() => onChangeTab('feed')}
-              className={`h-[38px] sm:h-[30px] px-3.5 rounded-full text-[12px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                activeTab === 'feed'
-                  ? 'bg-surface-elevated text-text-primary font-semibold'
-                  : 'text-text-muted hover:text-text-primary'
-              }`}
+        {/* Compact Unified Header: Tab Switcher + Dynamic Wallet Category Picker */}
+        <div className="px-4 sm:px-5 py-3 border-b border-white/[0.07] bg-surface-frame/70 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div
+              role="tablist"
+              aria-label="Tab Aktivitas dan Risiko"
+              className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-full bg-surface-input border border-border-default p-0.5"
             >
-              <Activity className="w-3.5 h-3.5 text-accent-blue" aria-hidden="true" />
-              <span>Feed Aktivitas</span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'feed'}
+                onClick={() => onChangeTab('feed')}
+                className={`h-[38px] sm:h-[32px] px-3.5 rounded-full text-[12px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  activeTab === 'feed'
+                    ? 'bg-surface-elevated text-text-primary font-semibold'
+                    : 'text-text-muted hover:text-text-primary'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5 text-accent-blue" aria-hidden="true" />
+                <span>Feed Aktivitas</span>
+              </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'risk'}
-              onClick={() => onChangeTab('risk')}
-              className={`h-[38px] sm:h-[30px] px-3.5 rounded-full text-[12px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                activeTab === 'risk'
-                  ? 'bg-surface-elevated text-text-primary font-semibold'
-                  : 'text-text-muted hover:text-text-primary'
-              }`}
-            >
-              <ShieldAlert className="w-3.5 h-3.5 text-perp-short" aria-hidden="true" />
-              <span>Radar Likuidasi</span>
-              {riskSummary.high > 0 ? (
-                <span className="px-1.5 rounded-full bg-perp-short text-white text-[10px] font-bold num-mono leading-[16px]">
-                  {riskSummary.high}
-                </span>
-              ) : null}
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'risk'}
+                onClick={() => onChangeTab('risk')}
+                className={`h-[38px] sm:h-[32px] px-3.5 rounded-full text-[12px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  activeTab === 'risk'
+                    ? 'bg-surface-elevated text-text-primary font-semibold'
+                    : 'text-text-muted hover:text-text-primary'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-perp-short" aria-hidden="true" />
+                <span>Radar Likuidasi</span>
+                {riskSummary.high > 0 ? (
+                  <span className="px-1.5 rounded-full bg-perp-short text-white text-[10px] font-bold num-mono leading-[16px]">
+                    {riskSummary.high}
+                  </span>
+                ) : null}
+              </button>
+            </div>
+
+            <span className="text-[11px] text-text-muted hidden md:inline">
+              Klik baris untuk langsung membuka Detail Wallet
+            </span>
           </div>
 
-          <span className="text-[11px] text-text-muted hidden sm:inline">
-            Klik baris untuk langsung membuka Detail Wallet
-          </span>
+          {/* Single-line Horizontal Wallet Category Filter (Unified Neutral Matte & Consistent Pill Scale) */}
+          <div
+            role="group"
+            aria-label="Filter kategori wallet untuk Aktivitas dan Risiko"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+          >
+            <span className="text-[11.5px] font-medium text-text-muted shrink-0 pr-0.5">
+              Cakupan:
+            </span>
+
+            <button
+              type="button"
+              aria-pressed={resolvedCategoryFilter === 'ALL'}
+              onClick={() => onChangeCategoryFilter('ALL')}
+              className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                resolvedCategoryFilter === 'ALL'
+                  ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                  : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
+              }`}
+            >
+              <span>Semua</span>
+              <span
+                className={`text-[10.5px] num-mono ${
+                  resolvedCategoryFilter === 'ALL'
+                    ? 'text-[#0B0B0D]/70 font-semibold'
+                    : 'text-text-muted'
+                }`}
+              >
+                {categoryCounts.all}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={resolvedCategoryFilter === 'PINNED'}
+              onClick={() => onChangeCategoryFilter('PINNED')}
+              className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                resolvedCategoryFilter === 'PINNED'
+                  ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                  : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
+              }`}
+            >
+              <Star
+                className={`w-3 h-3 shrink-0 ${
+                  resolvedCategoryFilter === 'PINNED'
+                    ? 'text-[#B45309] fill-[#B45309]'
+                    : 'text-risk-med fill-risk-med'
+                }`}
+                aria-hidden="true"
+              />
+              <span>Dibintangi</span>
+              <span
+                className={`text-[10.5px] num-mono ${
+                  resolvedCategoryFilter === 'PINNED'
+                    ? 'text-[#0B0B0D]/70 font-semibold'
+                    : 'text-text-muted'
+                }`}
+              >
+                {categoryCounts.pinned}
+              </span>
+            </button>
+
+            {categories.map((cat) => {
+              const active = resolvedCategoryFilter === cat.id;
+              const count = categoryCounts.byCategory.get(cat.id) ?? 0;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeCategoryFilter(cat.id)}
+                  className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                      : 'bg-surface-frame hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
+                  }`}
+                >
+                  <span className="max-w-[140px] truncate">{cat.name}</span>
+                  <span
+                    className={`text-[10.5px] num-mono ${
+                      active ? 'text-[#0B0B0D]/70 font-semibold' : 'text-text-muted'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {activeTab === 'feed' ? (
           <OverviewUnifiedFeed
-            wallets={wallets}
+            wallets={categoryScopedWallets}
+            scopeKey={resolvedCategoryFilter}
+            sortBy={feedSortBy}
+            onChangeSortBy={onChangeFeedSortBy}
             snapshots={snapshots}
             spotLookup={spotLookup}
             refreshSignal={feedRefreshSignal}
@@ -294,8 +453,10 @@ export const ActivityRiskPage = memo(function ActivityRiskPage({
           />
         ) : (
           <OverviewLiqRiskTable
-            wallets={wallets}
+            wallets={categoryScopedWallets}
             snapshots={snapshots}
+            sortBy={liqRiskSortBy}
+            onChangeSortBy={onChangeLiqRiskSortBy}
             excludeMarketMakers={excludeMarketMakers}
             hideBalances={hideBalances}
             includeMediumRisk={includeMediumRisk}

@@ -147,7 +147,7 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
                   type="button"
                   aria-selected={isActive}
                   onClick={() => onChangeTab(tab.id)}
-                  className={`h-[40px] sm:h-[28px] px-3.5 sm:px-2.5 rounded-[8px] sm:rounded-[7px] inline-flex items-center gap-1.5 text-[12.5px] sm:text-[11.5px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-[8px] sm:rounded-[7px] inline-flex items-center gap-1.5 text-[12px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-surface-elevated text-text-primary font-semibold border border-white/[0.14]'
                       : 'text-text-muted hover:text-text-primary border border-transparent'
@@ -177,7 +177,7 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
               value={orderFilter}
               onChange={setOrderFilter}
               ariaLabel="Filter market open orders"
-              size="xs"
+              size="sm"
             />
           ) : activeTab === 'activity' ? (
             <SegmentedControl
@@ -185,7 +185,7 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
               value={activitySubView}
               onChange={setActivitySubView}
               ariaLabel="Filter tampilan aktivitas hari ini"
-              size="xs"
+              size="sm"
               accentActive
             />
           ) : null}

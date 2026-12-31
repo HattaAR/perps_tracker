@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, ChevronRight, ExternalLink, Plus } from 'lucide-react';
+import {
+  ArrowDownWideNarrow,
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Plus,
+} from 'lucide-react';
 import {
   DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
   DEFAULT_OVERVIEW_FEED_PAGE_SIZE,
   loadUnifiedActivityFeedFromDb,
+  type ActivityFeedSortMode,
   type SpotMetaLookup,
   type UnifiedActivityFeedResult,
   type UnifiedActivityFilterType,
@@ -28,6 +36,10 @@ import { parseFlexibleUsdInput } from '../wallet/WatchlistFilterControls';
 
 interface OverviewUnifiedFeedProps {
   wallets: readonly WatchlistWalletRecord[];
+  /** Identifier for the active wallet scope/category so cache invalidates cleanly across equal-sized categories. */
+  scopeKey?: string;
+  sortBy?: ActivityFeedSortMode;
+  onChangeSortBy?: (sort: ActivityFeedSortMode) => void;
   snapshots?: readonly WalletSnapshotRecord[];
   spotLookup: SpotMetaLookup | null;
   refreshSignal: number;
@@ -108,6 +120,9 @@ const lastFeedByDb = new WeakMap<
  */
 export function OverviewUnifiedFeed({
   wallets,
+  scopeKey = 'ALL',
+  sortBy: controlledSortBy,
+  onChangeSortBy,
   snapshots,
   spotLookup,
   refreshSignal,
@@ -120,6 +135,7 @@ export function OverviewUnifiedFeed({
   db = trackerDb,
 }: OverviewUnifiedFeedProps) {
   const [typeFilter, setTypeFilter] = useState<UnifiedActivityFilterType>('ALL');
+  const [internalSortBy, setInternalSortBy] = useState<ActivityFeedSortMode>('newest');
   const [minNotionalUsd, setMinNotionalUsd] = useState<number>(defaultMinNotionalUsd);
   const [customMinInput, setCustomMinInput] = useState<string>(() =>
     formatEditableMinUsd(defaultMinNotionalUsd),
@@ -130,6 +146,12 @@ export function OverviewUnifiedFeed({
   const [whaleOnly, setWhaleOnly] = useState(false);
   const [page, setPage] = useState<number>(1);
   const isEditingMinRef = useRef(false);
+
+  const sortBy = controlledSortBy ?? internalSortBy;
+  const handleChangeSortBy = (next: ActivityFeedSortMode) => {
+    if (onChangeSortBy) onChangeSortBy(next);
+    else setInternalSortBy(next);
+  };
 
   useEffect(() => {
     setMinNotionalUsd(defaultMinNotionalUsd);
@@ -161,7 +183,7 @@ export function OverviewUnifiedFeed({
     });
   }, [wallets, snapshots, whaleOnly, whaleThresholdUsd]);
 
-  const cacheKey = `${typeFilter}:${minNotionalUsd}:${excludeMarketMakers}:${flipsOnly}:${whaleOnly}:${debouncedQuery.toLowerCase()}:${page}:${scopedWallets.length}`;
+  const cacheKey = `${scopeKey}:${typeFilter}:${sortBy}:${minNotionalUsd}:${excludeMarketMakers}:${flipsOnly}:${whaleOnly}:${debouncedQuery.toLowerCase()}:${page}:${scopedWallets.length}`;
   const cachedEntry = lastFeedByDb.get(db);
   const initialCached = cachedEntry?.key === cacheKey ? cachedEntry.result : null;
 
@@ -183,13 +205,13 @@ export function OverviewUnifiedFeed({
 
   useEffect(() => {
     setPage(1);
-  }, [typeFilter, minNotionalUsd, excludeMarketMakers, flipsOnly, whaleOnly, debouncedQuery]);
+  }, [scopeKey, typeFilter, sortBy, minNotionalUsd, excludeMarketMakers, flipsOnly, whaleOnly, debouncedQuery]);
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
 
-    const currentKey = `${typeFilter}:${minNotionalUsd}:${excludeMarketMakers}:${flipsOnly}:${whaleOnly}:${debouncedQuery.toLowerCase()}:${page}:${scopedWallets.length}`;
+    const currentKey = `${scopeKey}:${typeFilter}:${sortBy}:${minNotionalUsd}:${excludeMarketMakers}:${flipsOnly}:${whaleOnly}:${debouncedQuery.toLowerCase()}:${page}:${scopedWallets.length}`;
     if (lastFeedByDb.get(db)?.key !== currentKey) {
       setIsLoading(true);
     }
@@ -198,6 +220,7 @@ export function OverviewUnifiedFeed({
       wallets: scopedWallets,
       spotLookup,
       typeFilter,
+      sortBy,
       minNotionalUsd,
       excludeMarketMakers,
       flipsOnly,
@@ -224,9 +247,11 @@ export function OverviewUnifiedFeed({
     };
   }, [
     db,
+    scopeKey,
     scopedWallets,
     spotLookup,
     typeFilter,
+    sortBy,
     minNotionalUsd,
     excludeMarketMakers,
     flipsOnly,
@@ -261,8 +286,8 @@ export function OverviewUnifiedFeed({
     <div aria-label="Feed Aktivitas Terpadu Hari Ini (WIB)">
       {/* Streamlined 2-Row Toolbar (zero duplicate MM switch; mobile ~390px compact!) */}
       <div className="px-4 sm:px-5 py-3 space-y-2.5 border-b border-white/[0.06]">
-        {/* Row 1: Market Type + Full-Day Search + Count */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        {/* Row 1: Market Type + Full-Day Search + Sort + Count */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
           <SegmentedControl
             options={TYPE_OPTIONS}
             value={typeFilter}
@@ -274,25 +299,51 @@ export function OverviewUnifiedFeed({
             }}
             ariaLabel="Filter tipe aktivitas"
             mode="tabs"
-            size="xs"
-            className="w-full sm:w-auto grid grid-cols-4 sm:inline-flex"
+            size="sm"
+            className="w-full sm:w-auto grid grid-cols-4 sm:inline-flex shrink-0"
           />
 
-          <SearchInput
-            value={searchQuery}
-            onValueChange={setSearchQuery}
-            placeholder="Cari koin, wallet, 0x… (semua hari ini)"
-            aria-label="Cari seluruh aktivitas harian"
-            size="xs"
-            containerClassName="w-full sm:flex-1 sm:max-w-[260px]"
-          />
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <SearchInput
+              value={searchQuery}
+              onValueChange={setSearchQuery}
+              placeholder="Cari koin, wallet, 0x…"
+              aria-label="Cari seluruh aktivitas harian"
+              size="sm"
+              containerClassName="flex-1 min-w-0 sm:max-w-[240px]"
+            />
 
-          <span className="hidden lg:inline ml-auto text-[11px] text-text-muted num-mono shrink-0">
+            <div className="relative inline-flex items-center shrink-0">
+              <ArrowDownWideNarrow
+                className="w-3.5 h-3.5 text-text-muted absolute left-3 pointer-events-none"
+                aria-hidden="true"
+              />
+              <select
+                value={sortBy}
+                onChange={(e) => handleChangeSortBy(e.target.value as ActivityFeedSortMode)}
+                aria-label="Urutkan Feed Aktivitas"
+                className="appearance-none h-[38px] sm:h-[34px] pl-8 pr-8 rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default text-[16px] sm:text-[12px] font-medium text-text-body cursor-pointer max-w-[168px] sm:max-w-none truncate"
+              >
+                <option value="newest" className="bg-surface-panel text-text-primary">
+                  Urut: Terbaru
+                </option>
+                <option value="largestUsd" className="bg-surface-panel text-text-primary">
+                  Urut: Nominal USD Terbesar
+                </option>
+              </select>
+              <ChevronDown
+                className="w-3.5 h-3.5 text-text-muted absolute right-2.5 pointer-events-none"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
+          <span className="hidden xl:inline ml-auto text-[11px] text-text-muted num-mono shrink-0">
             {feed.totalMatchingCount} peristiwa WIB
           </span>
         </div>
 
-        {/* Row 2: Scrollable Single-Line Whale Presets + Flexible Min $ + Critical Signal Chips (`F10`, `B5`) */}
+        {/* Row 2: Scrollable Single-Line Whale Presets + Flexible Min $ + Critical Signal Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {WHALE_FEED_PRESETS.map((preset) => {
             const active = minNotionalUsd === preset.value;
@@ -302,10 +353,10 @@ export function OverviewUnifiedFeed({
                 type="button"
                 aria-pressed={active}
                 onClick={() => handleSelectPreset(preset.value)}
-                className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] num-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] num-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
-                    : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
+                    ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                    : 'bg-surface-input hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
                 }`}
               >
                 {preset.label}
@@ -313,7 +364,7 @@ export function OverviewUnifiedFeed({
             );
           })}
 
-          <label className="inline-flex items-center gap-1 h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full bg-surface-input border border-border-default focus-within:border-accent-brand-border text-[11.5px] sm:text-[11px] text-text-muted transition-colors shrink-0">
+          <label className="inline-flex items-center gap-1.5 h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full bg-surface-input border border-border-default focus-within:border-accent-brand-border text-[12px] text-text-muted transition-colors shrink-0">
             <span>Min $</span>
             <input
               type="text"
@@ -329,13 +380,13 @@ export function OverviewUnifiedFeed({
               }}
               onChange={(e) => handleCustomMinChange(e.target.value)}
               placeholder="100k"
-              className="w-[54px] bg-transparent text-[16px] sm:text-[11px] text-text-primary num-mono focus:outline-none"
+              className="w-[56px] bg-transparent text-[16px] sm:text-[12px] text-text-primary num-mono focus:outline-none"
             />
           </label>
 
           <span className="h-4 w-px bg-white/[0.08] mx-0.5 shrink-0" aria-hidden="true" />
 
-          {/* Critical Signal Chip 1: Only Flips (`B5`) */}
+          {/* Critical Signal Chip 1: Only Flips */}
           <button
             type="button"
             aria-pressed={flipsOnly}
@@ -346,26 +397,26 @@ export function OverviewUnifiedFeed({
                 setTypeFilter('PERP');
               }
             }}
-            className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               flipsOnly
                 ? 'bg-[rgba(167,139,250,0.18)] border-perp-flip/40 text-perp-flip font-semibold'
-                : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
+                : 'bg-surface-input hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
             }`}
           >
-            <ArrowLeftRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Hanya Flip</span>
           </button>
 
-          {/* Critical Signal Chip 2: Mega Whale Scope (`B5`) */}
+          {/* Critical Signal Chip 2: Mega Whale Scope */}
           {canFilterWhale ? (
             <button
               type="button"
               aria-pressed={whaleOnly}
               onClick={() => setWhaleOnly((prev) => !prev)}
-              className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 whaleOnly
-                  ? 'bg-accent-brand-dim border-accent-brand-border text-accent-blue font-semibold'
-                  : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
+                  ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                  : 'bg-surface-input hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
               }`}
             >
               <span>Whale ≥ {whaleLabel}</span>

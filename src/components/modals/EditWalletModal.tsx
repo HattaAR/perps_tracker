@@ -1,17 +1,29 @@
 import { memo, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Check, FolderPlus, Plus, Trash2, X } from 'lucide-react';
 import type { WatchlistWalletRecord } from '../../db/trackerDb';
+import {
+  normalizeCategoryIds,
+  type WalletCategory,
+} from '../../domain/categories';
 import { MAX_WS_USER_FILLS_SUBSCRIPTIONS } from '../../services/wsManager';
 import { shortenAddress } from '../../utils/format';
 import { Button } from '../ui/Primitives';
 
 interface EditWalletModalProps {
   wallet: WatchlistWalletRecord | null;
+  categories?: readonly WalletCategory[];
   totalPinnedCount?: number;
   onClose: () => void;
+  onCreateCategory?: (input: { name: string }) => Promise<WalletCategory | null>;
   onSave: (
     address: string,
-    patch: { label: string; note: string; tags: string[]; pinned: boolean },
+    patch: {
+      label: string;
+      note: string;
+      tags: string[];
+      categoryIds: string[];
+      pinned: boolean;
+    },
   ) => Promise<void>;
   onDelete: (address: string) => Promise<void>;
 }
@@ -20,8 +32,10 @@ const MAX_PINNED_LIVE_WS = MAX_WS_USER_FILLS_SUBSCRIPTIONS - 1;
 
 export const EditWalletModal = memo(function EditWalletModal({
   wallet,
+  categories = [],
   totalPinnedCount = 0,
   onClose,
+  onCreateCategory,
   onSave,
   onDelete,
 }: EditWalletModalProps) {
@@ -29,9 +43,16 @@ export const EditWalletModal = memo(function EditWalletModal({
   const [note, setNote] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState('');
+  const [categoryIds, setCategoryIds] = useState<string[]>([]);
   const [pinned, setPinned] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Inline quick category creator inside Edit Wallet (name only — zero color clutter)
+  const [showQuickCreate, setShowQuickCreate] = useState(false);
+  const [quickCatName, setQuickCatName] = useState('');
+  const [quickCatError, setQuickCatError] = useState<string | null>(null);
+  const [isCreatingCat, setIsCreatingCat] = useState(false);
 
   useEffect(() => {
     if (!wallet) return;
@@ -39,8 +60,12 @@ export const EditWalletModal = memo(function EditWalletModal({
     setNote(wallet.note);
     setTags([...wallet.tags]);
     setTagDraft('');
+    setCategoryIds(normalizeCategoryIds(wallet.categoryIds));
     setPinned(wallet.pinned);
     setConfirmDelete(false);
+    setShowQuickCreate(false);
+    setQuickCatName('');
+    setQuickCatError(null);
   }, [wallet]);
 
   useEffect(() => {
@@ -79,6 +104,37 @@ export const EditWalletModal = memo(function EditWalletModal({
     setTags((prev) => prev.filter((t) => t !== tagToRemove));
   };
 
+  const handleToggleCategory = (catId: string) => {
+    setCategoryIds((prev) =>
+      prev.includes(catId) ? prev.filter((id) => id !== catId) : [...prev, catId],
+    );
+  };
+
+  const handleQuickCreateCategory = async () => {
+    if (!onCreateCategory || isCreatingCat) return;
+    const clean = quickCatName.trim();
+    if (!clean) {
+      setQuickCatError('Masukkan nama kategori.');
+      return;
+    }
+    if (categories.some((c) => c.name.trim().toLowerCase() === clean.toLowerCase())) {
+      setQuickCatError('Nama kategori sudah ada.');
+      return;
+    }
+    setQuickCatError(null);
+    setIsCreatingCat(true);
+    try {
+      const created = await onCreateCategory({ name: clean });
+      if (created) {
+        setCategoryIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]));
+        setQuickCatName('');
+        setShowQuickCreate(false);
+      }
+    } finally {
+      setIsCreatingCat(false);
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
@@ -91,6 +147,7 @@ export const EditWalletModal = memo(function EditWalletModal({
         label: label.trim() || shortenAddress(wallet.address),
         note: note.trim(),
         tags: finalTags,
+        categoryIds,
         pinned,
       });
       onClose();
@@ -128,7 +185,10 @@ export const EditWalletModal = memo(function EditWalletModal({
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-[640px] rounded-t-[16px] sm:rounded-[14px] bg-surface-panel border-t sm:border border-white/[0.1] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh] shadow-2xl"
       >
-        <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-rail shrink-0" aria-hidden="true">
+        <div
+          className="sm:hidden pt-2 pb-0.5 flex justify-center bg-rail shrink-0"
+          aria-hidden="true"
+        >
           <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
         </div>
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-rail border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
@@ -160,6 +220,8 @@ export const EditWalletModal = memo(function EditWalletModal({
               </label>
               <input
                 id="edit-wallet-label"
+                name="walletLabel"
+                autoComplete="off"
                 type="text"
                 maxLength={80}
                 value={label}
@@ -177,14 +239,111 @@ export const EditWalletModal = memo(function EditWalletModal({
               </label>
               <input
                 id="edit-wallet-note"
+                name="walletNote"
+                autoComplete="off"
                 type="text"
                 maxLength={300}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Strategi, pola hedging, atau catatan riset..."
+                placeholder="Strategi, pola hedging, atau catatan riset…"
                 className="w-full h-[42px] sm:h-[36px] rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border px-3 text-[16px] sm:text-[12.5px] text-text-body placeholder:text-text-muted transition-colors"
               />
             </div>
+          </div>
+
+          {/* Dynamic User Categories Multi-Select (Unified Neutral Matte Style) */}
+          <div className="space-y-2 rounded-[10px] bg-surface-plot/80 border border-white/[0.06] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold text-text-secondary">
+                Kategori Wallet ({categoryIds.length} dipilih)
+              </span>
+              {onCreateCategory ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickCreate((prev) => !prev);
+                    setQuickCatError(null);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-text-body hover:text-text-primary cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
+                  <span>{showQuickCreate ? 'Tutup' : '+ Kategori Baru'}</span>
+                </button>
+              ) : null}
+            </div>
+
+            {categories.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {categories.map((cat) => {
+                  const selected = categoryIds.includes(cat.id);
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => handleToggleCategory(cat.id)}
+                      className={`h-[36px] sm:h-[32px] px-3 rounded-full border text-[12px] inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                          : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary hover:border-border-strong font-medium'
+                      }`}
+                    >
+                      <span className="truncate max-w-[160px]">{cat.name}</span>
+                      {selected ? (
+                        <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : !showQuickCreate ? (
+              <p className="text-[11.5px] text-text-muted">
+                Belum ada kategori. Klik &ldquo;+ Kategori Baru&rdquo; untuk membuat kategori
+                sendiri.
+              </p>
+            ) : null}
+
+            {showQuickCreate && onCreateCategory ? (
+              <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    maxLength={40}
+                    value={quickCatName}
+                    onChange={(e) => {
+                      setQuickCatName(e.target.value);
+                      if (quickCatError) setQuickCatError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleQuickCreateCategory();
+                      }
+                    }}
+                    placeholder="Nama kategori baru…"
+                    aria-label="Nama kategori baru"
+                    className="flex-1 min-w-0 h-[38px] sm:h-[32px] rounded-[8px] bg-surface-input border border-border-default focus:border-accent-brand-border px-3 text-[16px] sm:text-[12px] text-text-primary placeholder:text-text-dim"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isCreatingCat || !quickCatName.trim()}
+                    onClick={() => void handleQuickCreateCategory()}
+                    className="h-[38px] sm:h-[32px] shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Tambah</span>
+                  </Button>
+                </div>
+
+                {quickCatError ? (
+                  <p role="alert" className="text-[11px] text-perp-short">
+                    {quickCatError}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -216,7 +375,7 @@ export const EditWalletModal = memo(function EditWalletModal({
                   onBlur={handleAddTag}
                   placeholder="+ Tag"
                   aria-label="Tambah tag"
-                  className="w-[104px] sm:w-[86px] h-[36px] sm:h-[26px] rounded-[5px] bg-surface-input border border-border-default focus:border-accent-brand-border px-2.5 sm:px-2 text-[16px] sm:text-[11px] text-text-primary placeholder:text-text-muted transition-colors"
+                  className="w-[104px] sm:w-[86px] h-[36px] sm:h-[28px] rounded-[6px] bg-surface-input border border-border-default focus:border-accent-brand-border px-2.5 sm:px-2 text-[16px] sm:text-[11.5px] text-text-primary placeholder:text-text-muted transition-colors"
                 />
               ) : null}
             </div>
@@ -296,7 +455,7 @@ export const EditWalletModal = memo(function EditWalletModal({
               Batal
             </Button>
             <Button type="submit" variant="primary" size="sm" disabled={isSaving}>
-              {isSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+              {isSaving ? 'Menyimpan…' : 'Simpan Perubahan'}
             </Button>
           </div>
         </div>

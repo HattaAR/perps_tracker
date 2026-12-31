@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, ShieldCheck } from 'lucide-react';
-import { selectLiquidationRiskPositions } from '../../domain';
+import { ArrowDownWideNarrow, ChevronDown, ChevronRight, ShieldCheck } from 'lucide-react';
+import {
+  selectLiquidationRiskPositions,
+  type LiquidationRiskSortMode,
+} from '../../domain';
 import type { WalletSnapshotRecord, WatchlistWalletRecord } from '../../db/trackerDb';
 import { useLiveMidsForCoins } from '../../store/liveMidsStore';
 import { formatCompactUsd, formatPrice, shortenAddress } from '../../utils/format';
@@ -9,6 +12,8 @@ import { SearchInput, StatusBadge } from '../ui/Primitives';
 interface OverviewLiqRiskTableProps {
   wallets: readonly WatchlistWalletRecord[];
   snapshots: readonly WalletSnapshotRecord[];
+  sortBy?: LiquidationRiskSortMode;
+  onChangeSortBy?: (sort: LiquidationRiskSortMode) => void;
   excludeMarketMakers: boolean;
   hideBalances: boolean;
   includeMediumRisk?: boolean;
@@ -32,6 +37,8 @@ const MIN_SIZE_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
 export function OverviewLiqRiskTable({
   wallets,
   snapshots,
+  sortBy: controlledSortBy,
+  onChangeSortBy,
   excludeMarketMakers,
   hideBalances,
   includeMediumRisk: controlledIncludeMed,
@@ -39,8 +46,15 @@ export function OverviewLiqRiskTable({
   onSelectWalletPerp,
 }: OverviewLiqRiskTableProps) {
   const [internalIncludeMed, setInternalIncludeMed] = useState(false);
+  const [internalSortBy, setInternalSortBy] = useState<LiquidationRiskSortMode>('closestLiq');
   const [searchQuery, setSearchQuery] = useState('');
   const [minPositionUsd, setMinPositionUsd] = useState<number>(0);
+
+  const sortBy = controlledSortBy ?? internalSortBy;
+  const handleChangeSortBy = (next: LiquidationRiskSortMode) => {
+    if (onChangeSortBy) onChangeSortBy(next);
+    else setInternalSortBy(next);
+  };
 
   const includeMediumRisk = controlledIncludeMed ?? internalIncludeMed;
   const toggleIncludeMed = () => {
@@ -78,7 +92,7 @@ export function OverviewLiqRiskTable({
 
   const riskyPositions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return baseRiskyPositions.filter((pos) => {
+    const filtered = baseRiskyPositions.filter((pos) => {
       if (minPositionUsd > 0 && pos.positionValueUsd < minPositionUsd) return false;
       if (q) {
         return (
@@ -91,7 +105,18 @@ export function OverviewLiqRiskTable({
       }
       return true;
     });
-  }, [baseRiskyPositions, minPositionUsd, searchQuery]);
+
+    if (sortBy === 'largestSize') {
+      return [...filtered].sort((a, b) => {
+        if (b.positionValueUsd !== a.positionValueUsd) {
+          return b.positionValueUsd - a.positionValueUsd;
+        }
+        return a.distancePct - b.distancePct;
+      });
+    }
+
+    return filtered;
+  }, [baseRiskyPositions, minPositionUsd, searchQuery, sortBy]);
 
   const totalAtRiskUsd = useMemo(
     () => riskyPositions.reduce((sum, p) => sum + p.positionValueUsd, 0),
@@ -125,10 +150,10 @@ export function OverviewLiqRiskTable({
             role="switch"
             aria-checked={includeMediumRisk}
             onClick={toggleIncludeMed}
-            className={`h-[36px] sm:h-[26px] px-3 sm:px-2.5 rounded-full border inline-flex items-center gap-1.5 text-[11.5px] sm:text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
               includeMediumRisk
                 ? 'bg-[#221A0E] border-[#E5A93B]/40 text-[#FDE68A]'
-                : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
+                : 'bg-surface-input hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary'
             }`}
           >
             <span
@@ -141,20 +166,46 @@ export function OverviewLiqRiskTable({
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <SearchInput
-            value={searchQuery}
-            onValueChange={setSearchQuery}
-            placeholder="Cari koin atau wallet…"
-            aria-label="Filter posisi berisiko likuidasi"
-            size="xs"
-            containerClassName="w-full sm:w-[210px]"
-          />
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
+            <SearchInput
+              value={searchQuery}
+              onValueChange={setSearchQuery}
+              placeholder="Cari koin atau wallet…"
+              aria-label="Filter posisi berisiko likuidasi"
+              size="sm"
+              containerClassName="flex-1 min-w-0 sm:w-[210px] sm:flex-initial"
+            />
+
+            <div className="relative inline-flex items-center shrink-0">
+              <ArrowDownWideNarrow
+                className="w-3.5 h-3.5 text-text-muted absolute left-3 pointer-events-none"
+                aria-hidden="true"
+              />
+              <select
+                value={sortBy}
+                onChange={(e) => handleChangeSortBy(e.target.value as LiquidationRiskSortMode)}
+                aria-label="Urutkan Radar Likuidasi"
+                className="appearance-none h-[38px] sm:h-[34px] pl-8 pr-8 rounded-full bg-surface-input hover:bg-surface-elevated border border-border-default text-[16px] sm:text-[12px] font-medium text-text-body cursor-pointer max-w-[178px] sm:max-w-none truncate"
+              >
+                <option value="closestLiq" className="bg-surface-panel text-text-primary">
+                  Urut: Jarak Likuidasi Terdekat
+                </option>
+                <option value="largestSize" className="bg-surface-panel text-text-primary">
+                  Urut: Ukuran Posisi Terbesar
+                </option>
+              </select>
+              <ChevronDown
+                className="w-3.5 h-3.5 text-text-muted absolute right-2.5 pointer-events-none"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
 
           <div
             role="group"
             aria-label="Filter ukuran posisi minimum"
-            className="flex items-center gap-1 overflow-x-auto no-scrollbar sm:ml-auto"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:ml-auto pb-0.5"
           >
             {MIN_SIZE_PRESETS.map((preset) => {
               const active = minPositionUsd === preset.value;
@@ -164,10 +215,10 @@ export function OverviewLiqRiskTable({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setMinPositionUsd(preset.value)}
-                  className={`h-[36px] sm:h-[26px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] num-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`h-[38px] sm:h-[32px] px-3.5 sm:px-3 rounded-full border text-[12px] num-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
-                      : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
+                      ? 'bg-[#F4F4F6] text-[#0B0B0D] border-transparent font-semibold'
+                      : 'bg-surface-input hover:bg-surface-panel border-border-default text-text-secondary hover:text-text-primary font-medium'
                   }`}
                 >
                   {preset.label}

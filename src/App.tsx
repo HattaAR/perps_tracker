@@ -7,6 +7,9 @@ import {
   computeOverviewKpis,
   filterAndSortWatchlist,
   isMarketMakerWallet,
+  walletHasCategory,
+  type ActivityFeedSortMode,
+  type LiquidationRiskSortMode,
   type RealizedPnlScope,
   type WatchlistFilterMode,
   type WatchlistPnlBasis,
@@ -24,10 +27,15 @@ import {
 } from './db/trackerDb';
 import {
   createSeedWatchlistRecords,
+  getSectionSortConfig,
   useWatchlistStore,
+  type WalletSectionId,
   type WatchlistSortDirection,
 } from './store/watchlistStore';
-import type { WatchlistImportMode } from './services/watchlistBackup';
+import type {
+  WatchlistImportMode,
+  WatchlistImportOptions,
+} from './services/watchlistBackup';
 import {
   WATCHLIST_PORTFOLIO_CACHE_TTL_MS,
   type SweepIntervalMode,
@@ -69,6 +77,10 @@ import {
   WalletLoadingSkeleton,
 } from './components/states/WalletStates';
 import { AddWalletSmartPasteModal } from './components/modals/AddWalletSmartPasteModal';
+import {
+  CategoryManagerModal,
+  type CategoryManagerModalMode,
+} from './components/modals/CategoryManagerModal';
 import { EditWalletModal } from './components/modals/EditWalletModal';
 import { BackupJsonModal } from './components/modals/BackupJsonModal';
 import { QuickJumpModal } from './components/modals/QuickJumpModal';
@@ -87,18 +99,18 @@ import {
 import { useThrottledValue } from './hooks/useThrottledValue';
 import { shortenAddress } from './utils/format';
 
-type DashboardWalletScope = 'ALL' | 'PINNED' | 'WHALE_10M';
+type DashboardWalletScope = 'ALL' | 'PINNED' | 'WHALE_10M' | `cat:${string}`;
 
 const MAX_PINNED_LIVE_WS = MAX_WS_USER_FILLS_SUBSCRIPTIONS - 1;
 const WHALE_10M_THRESHOLD_USD = 10_000_000;
 
 const DASHBOARD_SCOPE_OPTIONS: ReadonlyArray<{
-  value: DashboardWalletScope;
+  value: 'ALL' | 'PINNED' | 'WHALE_10M';
   label: string;
   description: string;
 }> = [
   { value: 'ALL', label: 'Semua Wallet', description: 'Seluruh wallet aktif di watchlist' },
-  { value: 'PINNED', label: 'Hanya Pinned', description: 'Fokus wallet prioritas berbintang' },
+  { value: 'PINNED', label: 'Dibintangi', description: 'Fokus wallet prioritas berbintang' },
   { value: 'WHALE_10M', label: 'Whale ≥ $10M', description: 'Ekuitas minimal $10M' },
 ];
 
@@ -160,6 +172,7 @@ function buildHashForRoute(
 
 export function App() {
   const wallets = useWatchlistStore((s) => s.wallets);
+  const categories = useWatchlistStore((s) => s.categories);
   const selectedAddress = useWatchlistStore((s) => s.selectedAddress);
   const uiPrefs = useWatchlistStore((s) => s.uiPrefs);
   const selectAddress = useWatchlistStore((s) => s.selectAddress);
@@ -167,11 +180,17 @@ export function App() {
   const updateWallet = useWatchlistStore((s) => s.updateWallet);
   const removeWallet = useWatchlistStore((s) => s.removeWallet);
   const togglePin = useWatchlistStore((s) => s.togglePin);
+  const createCategory = useWatchlistStore((s) => s.createCategory);
+  const updateCategory = useWatchlistStore((s) => s.updateCategory);
+  const deleteCategory = useWatchlistStore((s) => s.deleteCategory);
+  const toggleWalletCategory = useWatchlistStore((s) => s.toggleWalletCategory);
+  const setSectionSort = useWatchlistStore((s) => s.setSectionSort);
   const setUiPrefs = useWatchlistStore((s) => s.setUiPrefs);
   const exportJson = useWatchlistStore((s) => s.exportJson);
   const importJson = useWatchlistStore((s) => s.importJson);
   const hydrateFromDb = useWatchlistStore((s) => s.hydrateFromDb);
   const syncWalletsFromExternal = useWatchlistStore((s) => s.syncWalletsFromExternal);
+  const syncCategoriesFromExternal = useWatchlistStore((s) => s.syncCategoriesFromExternal);
 
   // 5-Page Navigation + Drill-Down Detail Wallet (synced with browser/mobile Back via hash history)
   const initialHashRoute = useMemo<ParsedHashRoute | null>(
@@ -204,6 +223,7 @@ export function App() {
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState<WatchlistWalletRecord | null>(null);
+  const [categoryModalMode, setCategoryModalMode] = useState<CategoryManagerModalMode | null>(null);
   const [backupModalMode, setBackupModalMode] = useState<'both' | 'import' | null>(null);
   const [isQuickJumpOpen, setIsQuickJumpOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -372,6 +392,18 @@ export function App() {
   useEffect(() => {
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== 'hl-tracker-watchlist-v1') return;
+      if (ev.newValue) {
+        try {
+          const parsed = JSON.parse(ev.newValue) as {
+            state?: { categories?: unknown };
+          };
+          if (Array.isArray(parsed?.state?.categories)) {
+            syncCategoriesFromExternal(parsed.state.categories);
+          }
+        } catch {
+          // ignore malformed storage updates
+        }
+      }
       void trackerDb.wallets
         .orderBy('sortOrder')
         .toArray()
@@ -382,7 +414,7 @@ export function App() {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [syncWalletsFromExternal]);
+  }, [syncWalletsFromExternal, syncCategoriesFromExternal]);
 
   // Live Dexie snapshot + portfolioCache queries throttled at 500ms (NEVER scans raw `fillsToday`)
   const rawLiveSnapshots = useLiveQuery(() => trackerDb.walletSnapshots.toArray(), [], []);
@@ -425,28 +457,60 @@ export function App() {
   const watchlistPnlFilter = (uiPrefs.watchlistPnlFilter ?? 'ALL') as WatchlistPnlFilter;
   const watchlistPnlBasis = (uiPrefs.watchlistPnlBasis ?? 'activeUPnl') as WatchlistPnlBasis;
   const watchlistSortBy = (uiPrefs.sortBy ?? 'accountValue') as WatchlistSortMode;
-  const watchlistSortDirection = (uiPrefs.watchlistSortDirection ?? 'desc') as WatchlistSortDirection;
 
-  // Scope counts for Dashboard scope switcher
+  // Dynamic `Daftar Wallet` active section & independent sort state per section
+  const activeDirectorySection: WalletSectionId = useMemo(() => {
+    const raw = uiPrefs.activeDirectorySection ?? 'ALL';
+    if (raw === 'ALL' || raw === 'PINNED') return raw;
+    return categories.some((c) => c.id === raw) ? raw : 'ALL';
+  }, [uiPrefs.activeDirectorySection, categories]);
+
+  const directorySectionSort = useMemo(
+    () => getSectionSortConfig(uiPrefs, activeDirectorySection),
+    [uiPrefs, activeDirectorySection],
+  );
+
+  // Persisted `Aktivitas & Risiko` category filter & sort preferences
+  const activityCategoryFilter: WalletSectionId = useMemo(() => {
+    const raw = uiPrefs.activityCategoryFilter ?? 'ALL';
+    if (raw === 'ALL' || raw === 'PINNED') return raw;
+    return categories.some((c) => c.id === raw) ? raw : 'ALL';
+  }, [uiPrefs.activityCategoryFilter, categories]);
+  const activityFeedSort: ActivityFeedSortMode = uiPrefs.activityFeedSort ?? 'newest';
+  const liqRiskSort: LiquidationRiskSortMode = uiPrefs.liqRiskSort ?? 'closestLiq';
+
+  // Scope counts for Dashboard scope switcher (built-in + all user-created categories)
   const scopeCounts = useMemo(() => {
     let pinned = 0;
     let whale10m = 0;
+    const byCategory = new Map<string, number>();
     for (const w of wallets) {
       if (w.pinned) pinned++;
       const snap = snapshotsByAddress.get(w.address.toLowerCase());
       if (snap && Number.isFinite(snap.accountValueUsd) && snap.accountValueUsd >= WHALE_10M_THRESHOLD_USD) {
         whale10m++;
       }
+      for (const catId of w.categoryIds ?? []) {
+        byCategory.set(catId, (byCategory.get(catId) ?? 0) + 1);
+      }
     }
-    return { all: wallets.length, pinned, whale10m };
+    return { all: wallets.length, pinned, whale10m, byCategory };
   }, [wallets, snapshotsByAddress]);
+
+  const effectiveDashboardScope: DashboardWalletScope = useMemo(() => {
+    if (dashboardScope.startsWith('cat:')) {
+      const catId = dashboardScope.slice(4);
+      return categories.some((c) => c.id === catId) ? dashboardScope : 'ALL';
+    }
+    return dashboardScope;
+  }, [dashboardScope, categories]);
 
   // Scoped wallets specifically for the restored Dashboard view
   const dashboardScopedWallets = useMemo(() => {
     let base = wallets;
-    if (dashboardScope === 'PINNED') {
+    if (effectiveDashboardScope === 'PINNED') {
       base = wallets.filter((w) => w.pinned);
-    } else if (dashboardScope === 'WHALE_10M') {
+    } else if (effectiveDashboardScope === 'WHALE_10M') {
       base = wallets.filter((w) => {
         const snap = snapshotsByAddress.get(w.address.toLowerCase());
         return Boolean(
@@ -455,6 +519,9 @@ export function App() {
             snap.accountValueUsd >= WHALE_10M_THRESHOLD_USD,
         );
       });
+    } else if (effectiveDashboardScope.startsWith('cat:')) {
+      const catId = effectiveDashboardScope.slice(4);
+      base = wallets.filter((w) => walletHasCategory(w, catId));
     }
 
     if (watchlistMinEquityUsd > 0 || watchlistPnlFilter !== 'ALL') {
@@ -472,7 +539,7 @@ export function App() {
     return base;
   }, [
     wallets,
-    dashboardScope,
+    effectiveDashboardScope,
     snapshotsByAddress,
     portfoliosByAddress,
     watchlistMinEquityUsd,
@@ -550,16 +617,21 @@ export function App() {
   const orderedWatchlistAddresses = useMemo(() => {
     const rows = filterAndSortWatchlist(wallets, snapshotsByAddress, {
       query: watchlistSearchQuery,
-      filter: watchlistFilter,
+      filter: watchlistFilter === 'PINNED' ? 'ALL' : watchlistFilter,
+      pinnedOnly: activeDirectorySection === 'PINNED',
+      categoryId:
+        activeDirectorySection !== 'ALL' && activeDirectorySection !== 'PINNED'
+          ? activeDirectorySection
+          : null,
       excludeMarketMakers,
       matchPositionCoins: true,
       minEquityUsd: watchlistMinEquityUsd,
       pnlFilter: watchlistPnlFilter,
-      pnlBasis: watchlistPnlBasis,
+      pnlBasis: directorySectionSort.pnlBasis,
       portfoliosByAddress,
-      sortBy: watchlistSortBy,
-      sortDirection: watchlistSortDirection,
-      pinFirst: true,
+      sortBy: directorySectionSort.sortBy,
+      sortDirection: directorySectionSort.sortDirection,
+      pinFirst: false,
     });
     return rows.length > 0 ? rows.map((r) => r.wallet.address) : wallets.map((w) => w.address);
   }, [
@@ -568,12 +640,11 @@ export function App() {
     portfoliosByAddress,
     watchlistSearchQuery,
     watchlistFilter,
+    activeDirectorySection,
     excludeMarketMakers,
     watchlistMinEquityUsd,
     watchlistPnlFilter,
-    watchlistPnlBasis,
-    watchlistSortBy,
-    watchlistSortDirection,
+    directorySectionSort,
   ]);
 
   const effectiveAddress = selectedAddress ?? wallets[0]?.address ?? null;
@@ -627,8 +698,11 @@ export function App() {
   );
 
   // Cache-first throttled portfolio sync when viewing 7D / 30D / All-Time PnL (Leader Tab only)
+  const needsPortfolioPnl =
+    watchlistPnlBasis !== 'activeUPnl' || directorySectionSort.pnlBasis !== 'activeUPnl';
+
   useEffect(() => {
-    if (!realtime.isLeader || watchlistPnlBasis === 'activeUPnl' || wallets.length === 0) {
+    if (!realtime.isLeader || !needsPortfolioPnl || wallets.length === 0) {
       return;
     }
     realtime.syncPortfolios({ force: false });
@@ -638,7 +712,7 @@ export function App() {
       }
     }, WATCHLIST_PORTFOLIO_CACHE_TTL_MS);
     return () => window.clearInterval(timer);
-  }, [realtime.isLeader, realtime.syncPortfolios, watchlistPnlBasis, wallets.length]);
+  }, [realtime.isLeader, realtime.syncPortfolios, needsPortfolioPnl, wallets.length]);
 
   const handleChangeSweepIntervalMode = useCallback(
     (mode: SweepIntervalMode) => setUiPrefs({ sweepIntervalMode: mode }),
@@ -683,19 +757,138 @@ export function App() {
 
   const handleRefreshAll = useCallback(() => {
     realtime.refreshAll();
-    if (watchlistPnlBasis !== 'activeUPnl') {
+    if (needsPortfolioPnl) {
       realtime.syncPortfolios({ force: true });
     }
-  }, [realtime.refreshAll, realtime.syncPortfolios, watchlistPnlBasis]);
+  }, [realtime.refreshAll, realtime.syncPortfolios, needsPortfolioPnl]);
 
   const handleChangeWatchlistSort = useCallback(
     (sortBy: WatchlistSortMode) => setUiPrefs({ sortBy }),
     [setUiPrefs],
   );
 
-  const handleChangeWatchlistSortDirection = useCallback(
-    (dir: WatchlistSortDirection) => setUiPrefs({ watchlistSortDirection: dir }),
+  // Independent per-section handlers for `Daftar Wallet`
+  const handleChangeDirectorySection = useCallback(
+    (sectionId: WalletSectionId) => {
+      setUiPrefs({ activeDirectorySection: sectionId });
+      const nextSort = getSectionSortConfig(useWatchlistStore.getState().uiPrefs, sectionId);
+      if (nextSort.pnlBasis !== 'activeUPnl' && realtime.isLeader) {
+        realtime.syncPortfolios({ force: false });
+      }
+    },
+    [setUiPrefs, realtime.isLeader, realtime.syncPortfolios],
+  );
+
+  const handleChangeDirectorySortBy = useCallback(
+    (sortBy: WatchlistSortMode) => {
+      setSectionSort(activeDirectorySection, { sortBy });
+    },
+    [setSectionSort, activeDirectorySection],
+  );
+
+  const handleChangeDirectorySortDirection = useCallback(
+    (sortDirection: WatchlistSortDirection) => {
+      setSectionSort(activeDirectorySection, { sortDirection });
+    },
+    [setSectionSort, activeDirectorySection],
+  );
+
+  const handleChangeDirectoryPnlBasis = useCallback(
+    (pnlBasis: WatchlistPnlBasis) => {
+      setSectionSort(activeDirectorySection, { pnlBasis });
+      if (pnlBasis !== 'activeUPnl' && realtime.isLeader) {
+        realtime.syncPortfolios({ force: false });
+      }
+    },
+    [setSectionSort, activeDirectorySection, realtime.isLeader, realtime.syncPortfolios],
+  );
+
+  // Persisted `Aktivitas & Risiko` filter & sort handlers
+  const handleChangeActivityCategoryFilter = useCallback(
+    (sectionId: WalletSectionId) => setUiPrefs({ activityCategoryFilter: sectionId }),
     [setUiPrefs],
+  );
+
+  const handleChangeActivityFeedSort = useCallback(
+    (sort: ActivityFeedSortMode) => setUiPrefs({ activityFeedSort: sort }),
+    [setUiPrefs],
+  );
+
+  const handleChangeLiqRiskSort = useCallback(
+    (sort: LiquidationRiskSortMode) => setUiPrefs({ liqRiskSort: sort }),
+    [setUiPrefs],
+  );
+
+  // Category CRUD & Modal handlers
+  const handleOpenCreateCategory = useCallback(
+    () => setCategoryModalMode({ view: 'create' }),
+    [],
+  );
+  const handleOpenEditCategory = useCallback(
+    (categoryId: string) => setCategoryModalMode({ view: 'edit', categoryId }),
+    [],
+  );
+  const handleOpenManageCategories = useCallback(
+    () => setCategoryModalMode({ view: 'manage' }),
+    [],
+  );
+  const handleCloseCategoryModal = useCallback(() => setCategoryModalMode(null), []);
+
+  const handleCreateCategory = useCallback(
+    async (input: {
+      name: string;
+      walletAddresses?: string[];
+    }) => {
+      const created = await createCategory(input, trackerDb);
+      if (created) {
+        const count = input.walletAddresses?.length ?? 0;
+        pushToast({
+          tone: 'success',
+          title: `Kategori "${created.name}" dibuat`,
+          description:
+            count > 0
+              ? `${count} wallet langsung dimasukkan ke kategori ini.`
+              : 'Anda bisa memasukkan wallet kapan saja lewat Edit Kategori atau Detail Wallet.',
+        });
+      }
+      return created;
+    },
+    [createCategory, pushToast],
+  );
+
+  const handleUpdateCategory = useCallback(
+    async (
+      categoryId: string,
+      patch: { name: string; walletAddresses: string[] },
+    ) => {
+      await updateCategory(categoryId, patch, trackerDb);
+      pushToast({
+        tone: 'brand',
+        title: `Kategori "${patch.name}" diperbarui`,
+        description: `${patch.walletAddresses.length} wallet terhubung ke kategori ini.`,
+      });
+    },
+    [updateCategory, pushToast],
+  );
+
+  const handleDeleteCategory = useCallback(
+    async (categoryId: string) => {
+      const target = categories.find((c) => c.id === categoryId);
+      await deleteCategory(categoryId, trackerDb);
+      pushToast({
+        tone: 'warning',
+        title: target ? `Kategori "${target.name}" dihapus` : 'Kategori dihapus',
+        description: 'Semua wallet di dalamnya tetap aman dan tidak ikut terhapus.',
+      });
+    },
+    [categories, deleteCategory, pushToast],
+  );
+
+  const handleToggleWalletCategory = useCallback(
+    async (address: string, categoryId: string) => {
+      await toggleWalletCategory(address, categoryId, trackerDb);
+    },
+    [toggleWalletCategory],
   );
 
   const handleResetWatchlistFilters = useCallback(() => {
@@ -969,7 +1162,13 @@ export function App() {
   const handleSaveEdit = useCallback(
     async (
       address: string,
-      patch: { label: string; note: string; tags: string[]; pinned: boolean },
+      patch: {
+        label: string;
+        note: string;
+        tags: string[];
+        categoryIds: string[];
+        pinned: boolean;
+      },
     ) => {
       await updateWallet(address, patch, trackerDb);
       pushToast({
@@ -1001,34 +1200,51 @@ export function App() {
   );
 
   const handleImportJson = useCallback(
-    async (rawJson: string, mode: WatchlistImportMode) => {
-      const res = await importJson(rawJson, mode, trackerDb);
+    async (
+      rawJson: string,
+      mode: WatchlistImportMode,
+      options?: Pick<WatchlistImportOptions, 'updateExistingMetadata'>,
+    ) => {
+      const res = await importJson(rawJson, mode, trackerDb, options);
       if (res.ok) {
         if ((mode === 'replace' && res.totalCount > 0) || res.addedCount > 0) {
           handleRefreshAll();
         }
         if (mode === 'replace') {
+          const restoredCatCount = res.categories?.length ?? 0;
           pushToast({
             tone: 'success',
             title: `Watchlist diganti (${res.totalCount} wallet)`,
             description:
-              res.skippedCount > 0
-                ? `${res.skippedCount} duplikat internal dilewati otomatis`
-                : 'Tersimpan aman ke Dexie IndexedDB',
+              restoredCatCount > 0
+                ? `${restoredCatCount} kategori dipulihkan · Tersimpan aman ke Dexie`
+                : res.skippedCount > 0
+                  ? `${res.skippedCount} duplikat internal dilewati otomatis`
+                  : 'Tersimpan aman ke Dexie IndexedDB',
           });
-        } else if (res.addedCount > 0) {
+        } else if (
+          res.addedCount > 0 ||
+          (res.updatedCount ?? 0) > 0 ||
+          (res.categoriesAddedCount ?? 0) > 0
+        ) {
+          const parts: string[] = [];
+          if (res.addedCount > 0) parts.push(`${res.addedCount} baru`);
+          if ((res.updatedCount ?? 0) > 0) parts.push(`${res.updatedCount ?? 0} diperbarui`);
+          if ((res.categoriesAddedCount ?? 0) > 0) {
+            parts.push(`${res.categoriesAddedCount ?? 0} kategori baru`);
+          }
           pushToast({
             tone: 'success',
-            title: `Impor selesai: ${res.addedCount} wallet baru masuk`,
+            title: `Impor selesai: ${parts.join(' · ')}`,
             description:
               res.skippedCount > 0
-                ? `${res.skippedCount} duplikat dilewati otomatis · Total ${res.totalCount} wallet`
+                ? `${res.skippedCount} duplikat dilewati · Total ${res.totalCount} wallet`
                 : `Total ${res.totalCount} wallet tersimpan di Dexie`,
           });
         } else {
           pushToast({
             tone: 'warning',
-            title: 'Tidak ada wallet baru ditambahkan',
+            title: 'Tidak ada perubahan baru ditambahkan',
             description:
               res.skippedCount > 0
                 ? `${res.skippedCount} alamat sudah ada di Watchlist (duplikat dilewati)`
@@ -1110,9 +1326,23 @@ export function App() {
     dashboardScopedWallets.length > 0 &&
     dashboardOverviewSummary.positionsSyncedCount < dashboardScopedWallets.length;
 
-  const activeScopeOption =
-    DASHBOARD_SCOPE_OPTIONS.find((opt) => opt.value === dashboardScope) ??
-    DASHBOARD_SCOPE_OPTIONS[0]!;
+  const activeScopeOption = useMemo(() => {
+    if (effectiveDashboardScope.startsWith('cat:')) {
+      const catId = effectiveDashboardScope.slice(4);
+      const matched = categories.find((c) => c.id === catId);
+      if (matched) {
+        return {
+          value: effectiveDashboardScope,
+          label: matched.name,
+          description: 'Kategori buatan Anda',
+        };
+      }
+    }
+    return (
+      DASHBOARD_SCOPE_OPTIONS.find((opt) => opt.value === effectiveDashboardScope) ??
+      DASHBOARD_SCOPE_OPTIONS[0]!
+    );
+  }, [effectiveDashboardScope, categories]);
 
   const legacyTopSection: TopNavSection =
     activePage === 'wallets' || activePage === 'walletDetail'
@@ -1261,10 +1491,10 @@ export function App() {
                     <div
                       role="listbox"
                       aria-label="Pilih cakupan Dashboard"
-                      className="absolute left-0 top-[calc(100%+6px)] w-[248px] rounded-[14px] bg-[#16161B] border border-white/[0.12] shadow-2xl p-1.5 z-50"
+                      className="absolute left-0 top-[calc(100%+6px)] w-[256px] rounded-[14px] bg-[#16161B] border border-white/[0.12] shadow-2xl p-1.5 z-50"
                     >
                       {DASHBOARD_SCOPE_OPTIONS.map((opt) => {
-                        const selected = opt.value === dashboardScope;
+                        const selected = opt.value === effectiveDashboardScope;
                         const count =
                           opt.value === 'ALL'
                             ? scopeCounts.all
@@ -1304,6 +1534,46 @@ export function App() {
                           </button>
                         );
                       })}
+
+                      {categories.length > 0 ? (
+                        <div className="mt-1 pt-1 border-t border-white/[0.07] max-h-[210px] overflow-y-auto overscroll-contain">
+                          <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.06em] text-text-dim">
+                            Kategori Anda
+                          </div>
+                          {categories.map((cat) => {
+                            const scopeVal: DashboardWalletScope = `cat:${cat.id}`;
+                            const selected = effectiveDashboardScope === scopeVal;
+                            const count = scopeCounts.byCategory.get(cat.id) ?? 0;
+                            return (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  setDashboardScope(scopeVal);
+                                  setDashboardScopeOpen(false);
+                                }}
+                                className={`w-full px-2.5 py-2 rounded-[9px] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'bg-surface-elevated text-text-primary'
+                                    : 'text-text-secondary hover:bg-white/[0.04] hover:text-text-primary'
+                                }`}
+                              >
+                                <span className="text-[12px] font-medium truncate">
+                                  {cat.name}{' '}
+                                  <span className="text-[10.5px] text-text-muted num-mono">
+                                    ({count})
+                                  </span>
+                                </span>
+                                {selected ? (
+                                  <Check className="w-3.5 h-3.5 text-text-primary shrink-0" />
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -1347,6 +1617,8 @@ export function App() {
             ) : activePage === 'wallets' ? (
               <WalletDirectoryView
                 wallets={wallets}
+                categories={categories}
+                activeSectionId={activeDirectorySection}
                 snapshotsByAddress={snapshotsByAddress}
                 portfoliosByAddress={portfoliosByAddress}
                 selectedAddress={effectiveAddress}
@@ -1358,16 +1630,20 @@ export function App() {
                 filter={watchlistFilter}
                 minEquityUsd={watchlistMinEquityUsd}
                 pnlFilter={watchlistPnlFilter}
-                pnlBasis={watchlistPnlBasis}
-                sortBy={watchlistSortBy}
-                sortDirection={watchlistSortDirection}
+                pnlBasis={directorySectionSort.pnlBasis}
+                sortBy={directorySectionSort.sortBy}
+                sortDirection={directorySectionSort.sortDirection}
+                onChangeSection={handleChangeDirectorySection}
+                onOpenCreateCategory={handleOpenCreateCategory}
+                onOpenEditCategory={handleOpenEditCategory}
+                onOpenManageCategories={handleOpenManageCategories}
                 onChangeQuery={setWatchlistSearchQuery}
                 onChangeFilter={handleChangeWatchlistFilter}
                 onChangeMinEquityUsd={handleChangeWatchlistMinEquityUsd}
                 onChangePnlFilter={handleChangeWatchlistPnlFilter}
-                onChangePnlBasis={handleChangeWatchlistPnlBasis}
-                onChangeSortBy={handleChangeWatchlistSort}
-                onChangeSortDirection={handleChangeWatchlistSortDirection}
+                onChangePnlBasis={handleChangeDirectoryPnlBasis}
+                onChangeSortBy={handleChangeDirectorySortBy}
+                onChangeSortDirection={handleChangeDirectorySortDirection}
                 onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
                 onResetFilters={handleResetWatchlistFilters}
                 onRefreshPortfolios={handleRefreshPortfolios}
@@ -1381,6 +1657,7 @@ export function App() {
             ) : activePage === 'consensus' ? (
               <ConsensusPage
                 wallets={wallets}
+                categories={categories}
                 snapshots={liveSnapshots}
                 spotLookup={cachedSpotLookup}
                 kpis={fullOverviewSummary}
@@ -1398,6 +1675,13 @@ export function App() {
                 activeTab={activityRiskTab}
                 onChangeTab={handleChangeActivityRiskTab}
                 wallets={wallets}
+                categories={categories}
+                selectedCategoryFilter={activityCategoryFilter}
+                onChangeCategoryFilter={handleChangeActivityCategoryFilter}
+                feedSortBy={activityFeedSort}
+                onChangeFeedSortBy={handleChangeActivityFeedSort}
+                liqRiskSortBy={liqRiskSort}
+                onChangeLiqRiskSortBy={handleChangeLiqRiskSort}
                 snapshots={liveSnapshots}
                 spotLookup={cachedSpotLookup}
                 kpis={fullOverviewSummary}
@@ -1422,11 +1706,13 @@ export function App() {
                     Pengaturan
                   </h1>
                   <p className="text-[12.5px] text-text-muted mt-0.5">
-                    Atur standar pemantauan whale, sinkronisasi, pemeliharaan cache harian, dan
-                    cadangan JSON lokal.
+                    Atur standar pemantauan whale, sinkronisasi, kategori wallet, pemeliharaan cache
+                    harian, dan cadangan JSON lokal.
                   </p>
                 </div>
                 <SettingsPage
+                  wallets={wallets}
+                  categories={categories}
                   walletCount={wallets.length}
                   pinnedCount={totalPinnedCount}
                   mmWalletCount={fullOverviewSummary.mmWalletCount}
@@ -1445,6 +1731,9 @@ export function App() {
                   onChangePnlBasis={handleChangeWatchlistPnlBasis}
                   onChangeWhaleThresholdUsd={handleChangeWhaleThresholdUsd}
                   onChangeFeedMinNotionalUsd={handleChangeFeedMinNotionalUsd}
+                  onOpenCreateCategory={handleOpenCreateCategory}
+                  onOpenEditCategory={handleOpenEditCategory}
+                  onDeleteCategory={handleDeleteCategory}
                   onRefreshAll={handleRefreshAll}
                   onCancelSweep={realtime.stopRefreshAll}
                   onRefreshPortfolios={handleRefreshPortfolios}
@@ -1512,6 +1801,8 @@ export function App() {
                       label={walletLabel}
                       note={activeWalletRecord?.note}
                       tags={activeWalletRecord?.tags}
+                      categories={categories}
+                      walletCategoryIds={activeWalletRecord?.categoryIds}
                       pinned={Boolean(activeWalletRecord?.pinned)}
                       isMarketMaker={isMarketMakerWallet(activeWalletRecord)}
                       mode={wallet.mode}
@@ -1538,6 +1829,13 @@ export function App() {
                           void handleTogglePinWithLimitHint(activeWalletRecord);
                         }
                       }}
+                      onToggleWalletCategory={
+                        activeWalletRecord
+                          ? (catId) => void handleToggleWalletCategory(activeWalletRecord.address, catId)
+                          : undefined
+                      }
+                      onOpenCreateCategory={handleOpenCreateCategory}
+                      onOpenManageCategories={handleOpenManageCategories}
                       onOpenEdit={() => {
                         if (activeWalletRecord) {
                           setEditingWallet(activeWalletRecord);
@@ -1652,16 +1950,29 @@ export function App() {
 
       <EditWalletModal
         wallet={editingWallet}
+        categories={categories}
         totalPinnedCount={totalPinnedCount}
         onClose={handleCloseEditModal}
+        onCreateCategory={(input) => handleCreateCategory(input)}
         onSave={handleSaveEdit}
         onDelete={handleDeleteWallet}
+      />
+
+      <CategoryManagerModal
+        mode={categoryModalMode}
+        categories={categories}
+        wallets={wallets}
+        onClose={handleCloseCategoryModal}
+        onCreateCategory={handleCreateCategory}
+        onUpdateCategory={handleUpdateCategory}
+        onDeleteCategory={handleDeleteCategory}
       />
 
       <BackupJsonModal
         open={backupModalMode !== null}
         focusMode={backupModalMode ?? 'both'}
         walletCount={wallets.length}
+        categoryCount={categories.length}
         existingAddresses={existingAddresses}
         onClose={handleCloseBackupModal}
         onExportJson={exportJson}
