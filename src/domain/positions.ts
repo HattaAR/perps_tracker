@@ -47,6 +47,8 @@ export interface ParsedPerpPosition {
   marginUsedUsd: number;
   leverageType: string;
   leverageValue: number;
+  /** Net cumulative funding since position opened in USD (+ received, - paid). Derived from `-cumFunding.sinceOpen`. */
+  fundingSinceOpenUsd?: number | null;
   isEstimated: boolean;
   liquidation: LiquidationMetrics;
 }
@@ -198,6 +200,17 @@ export function parseSinglePerpPosition(
     liquidationPxRaw: raw.liquidationPx,
   });
 
+  // Hyperliquid `cumFunding.sinceOpen` is positive when paid, negative when received -> invert so + = earned, - = paid
+  const rawFundingSinceOpen =
+    raw.cumFunding?.sinceOpen !== undefined && raw.cumFunding.sinceOpen !== ''
+      ? Number(raw.cumFunding.sinceOpen)
+      : NaN;
+  const fundingSinceOpenUsd = Number.isFinite(rawFundingSinceOpen)
+    ? rawFundingSinceOpen === 0
+      ? 0
+      : -rawFundingSinceOpen
+    : null;
+
   return {
     coin: raw.coin,
     ticker,
@@ -216,6 +229,7 @@ export function parseSinglePerpPosition(
     marginUsedUsd,
     leverageType: raw.leverage.type,
     leverageValue: raw.leverage.value,
+    fundingSinceOpenUsd,
     isEstimated: hasValidLiveMid,
     liquidation,
   };

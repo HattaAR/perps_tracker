@@ -8,6 +8,7 @@ export const WatchlistExportWalletSchema = z
   .object({
     address: z
       .string()
+      .trim()
       .regex(/^0x[a-fA-F0-9]{40}$/, 'Format alamat 0x tidak valid (wajib 42 karakter hex)'),
     label: z.string().max(80, 'Label maksimal 80 karakter'),
     note: z.string().max(300, 'Catatan maksimal 300 karakter').default(''),

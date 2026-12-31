@@ -1,6 +1,18 @@
-import { memo, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { AlertTriangle, Check, Copy, Download, Upload, X } from 'lucide-react';
-import type { WatchlistValidationIssue } from '../../schemas/watchlistExport';
+import { memo, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ShieldCheck,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  parseWatchlistExportJson,
+  type WatchlistValidationIssue,
+} from '../../schemas/watchlistExport';
 import type {
   WatchlistImportMode,
   WatchlistImportResult,
@@ -10,6 +22,9 @@ import { Button, SegmentedControl, type SegmentedOption } from '../ui/Primitives
 interface BackupJsonModalProps {
   open: boolean;
   walletCount: number;
+  existingAddresses?: readonly string[];
+  /** When `'import'`, focuses directly on Import/Restore without repeating Export buttons. */
+  focusMode?: 'both' | 'import';
   onClose: () => void;
   onExportJson: () => string;
   onImportJson: (rawJson: string, mode: WatchlistImportMode) => Promise<WatchlistImportResult>;
@@ -23,6 +38,8 @@ const IMPORT_MODE_OPTIONS: readonly SegmentedOption<WatchlistImportMode>[] = [
 export const BackupJsonModal = memo(function BackupJsonModal({
   open,
   walletCount,
+  existingAddresses = [],
+  focusMode = 'both',
   onClose,
   onExportJson,
   onImportJson,
@@ -35,6 +52,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
   const [copiedExport, setCopiedExport] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [validationErrors, setValidationErrors] = useState<WatchlistValidationIssue[]>([]);
+  const [importSummary, setImportSummary] = useState<WatchlistImportResult | null>(null);
 
   useEffect(() => {
     return () => {
@@ -46,7 +64,11 @@ export const BackupJsonModal = memo(function BackupJsonModal({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setImportSummary(null);
+      setValidationErrors([]);
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -58,6 +80,52 @@ export const BackupJsonModal = memo(function BackupJsonModal({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open, onClose]);
+
+  const existingNormalizedSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const addr of existingAddresses) {
+      set.add(addr.trim().toLowerCase());
+    }
+    return set;
+  }, [existingAddresses]);
+
+  /**
+   * Live case-insensitive duplicate preview whenever valid JSON is pasted before committing import.
+   */
+  const importPreview = useMemo(() => {
+    const trimmed = pastedJson.trim();
+    if (!trimmed) return null;
+    const parsed = parseWatchlistExportJson(trimmed);
+    if (!parsed.success) return null;
+
+    const seenInFile = new Set<string>();
+    let newCount = 0;
+    let alreadyExistingCount = 0;
+    let internalDupCount = 0;
+
+    for (const item of parsed.data.wallets) {
+      const norm = item.address.trim().toLowerCase();
+      if (seenInFile.has(norm)) {
+        internalDupCount++;
+        continue;
+      }
+      seenInFile.add(norm);
+
+      if (importMode === 'merge' && existingNormalizedSet.has(norm)) {
+        alreadyExistingCount++;
+      } else {
+        newCount++;
+      }
+    }
+
+    return {
+      totalInFile: parsed.data.wallets.length,
+      newCount,
+      alreadyExistingCount,
+      internalDupCount,
+      totalSkipped: alreadyExistingCount + internalDupCount,
+    };
+  }, [pastedJson, importMode, existingNormalizedSet]);
 
   if (!open) return null;
 
@@ -95,6 +163,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
     if (!rawJson.trim() || isImporting) return;
     setIsImporting(true);
     setValidationErrors([]);
+    setImportSummary(null);
     try {
       const result = await onImportJson(rawJson, importMode);
       if (!result.ok) {
@@ -114,7 +183,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
       setPastedJson('');
       setSelectedFileName(null);
       setValidationErrors([]);
-      onClose();
+      setImportSummary(result);
     } finally {
       setIsImporting(false);
     }
@@ -127,6 +196,7 @@ export const BackupJsonModal = memo(function BackupJsonModal({
     const text = await file.text();
     setPastedJson(text);
     setValidationErrors([]);
+    setImportSummary(null);
     e.target.value = '';
     await runImport(text);
   };
@@ -141,18 +211,20 @@ export const BackupJsonModal = memo(function BackupJsonModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-[640px] rounded-t-[14px] sm:rounded-[10px] bg-surface-panel border-t sm:border border-white/[0.12] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]"
+        className="w-full sm:max-w-[640px] rounded-t-[16px] sm:rounded-[14px] bg-surface-panel border-t sm:border border-white/[0.1] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-rail shrink-0" aria-hidden="true">
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-rail shrink-0" aria-hidden="true">
           <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
         </div>
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-rail border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
           <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
             <h2 className="text-[15px] font-semibold text-text-primary">
-              Export / Import Watchlist JSON
+              {focusMode === 'import'
+                ? 'Import / Pulihkan Watchlist JSON'
+                : 'Export / Import Watchlist JSON'}
             </h2>
-            <span className="text-[11px] text-text-muted">Skema v1 · Validasi Zod Strict</span>
+            <span className="text-[11px] text-text-muted">Skema v1 · Anti-Duplikat</span>
           </div>
           <Button
             variant="secondary"
@@ -165,31 +237,33 @@ export const BackupJsonModal = memo(function BackupJsonModal({
           </Button>
         </div>
 
-        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="space-y-0.5 min-w-0">
-            <div className="text-[12.5px] font-semibold text-text-primary">
-              Cadangkan Watchlist Lokal (<span className="num-mono">{walletCount}</span> Wallet)
+        {focusMode !== 'import' ? (
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="space-y-0.5 min-w-0">
+              <div className="text-[12.5px] font-semibold text-text-primary">
+                Cadangkan Watchlist Lokal (<span className="num-mono">{walletCount}</span> Wallet)
+              </div>
+              <div className="text-[11px] text-text-muted">
+                Termasuk label, catatan pribadi, tag &amp; tanda Dibintangi · Tanpa cache harga
+              </div>
             </div>
-            <div className="text-[11px] text-text-muted">
-              Termasuk label, catatan pribadi, tag &amp; status Pin · Tanpa cache harga
-            </div>
-          </div>
 
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => void handleCopyExport()}>
-              {copiedExport ? (
-                <Check className="w-3.5 h-3.5 text-perp-long" />
-              ) : (
-                <Copy className="w-3.5 h-3.5 text-text-secondary" />
-              )}
-              <span>{copiedExport ? 'Tersalin' : 'Salin JSON'}</span>
-            </Button>
-            <Button variant="secondary" size="sm" onClick={handleDownloadExport}>
-              <Download className="w-3.5 h-3.5 text-text-secondary" />
-              <span>Export JSON</span>
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => void handleCopyExport()}>
+                {copiedExport ? (
+                  <Check className="w-3.5 h-3.5 text-perp-long" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-text-secondary" />
+                )}
+                <span>{copiedExport ? 'Tersalin' : 'Salin JSON'}</span>
+              </Button>
+              <Button variant="secondary" size="sm" onClick={handleDownloadExport}>
+                <Download className="w-3.5 h-3.5 text-text-secondary" />
+                <span>Export JSON</span>
+              </Button>
+            </div>
           </div>
-        </div>
+        ) : null}
 
         <div className="px-4 sm:px-5 py-4 space-y-3.5 overflow-y-auto overscroll-contain">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -230,11 +304,73 @@ export const BackupJsonModal = memo(function BackupJsonModal({
             onChange={(e) => {
               setPastedJson(e.target.value);
               if (validationErrors.length > 0) setValidationErrors([]);
+              if (importSummary) setImportSummary(null);
             }}
             aria-label="Tempel isi file JSON backup"
             placeholder='Tempel isi file JSON backup di sini: {"schemaVersion": 1, "exportedAt": "...", "wallets": [...]}'
             className="w-full rounded-[7px] bg-surface-input border border-border-default hover:border-border-strong focus:border-accent-brand-border p-3 text-[16px] sm:text-[11.5px] leading-[1.55] text-text-body placeholder:text-text-dim num-mono resize-y transition-colors"
           />
+
+          {/* Live Pre-Import Duplicate Preview */}
+          {importPreview ? (
+            <div
+              role="status"
+              className="rounded-[7px] bg-surface-plot/80 border border-border-default px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+            >
+              <div className="flex items-center gap-2 text-text-body">
+                <ShieldCheck className="w-4 h-4 text-accent-brand shrink-0" aria-hidden="true" />
+                <span>Pratinjau Impor ({importPreview.totalInFile} entri):</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 num-mono">
+                <span className="text-perp-long font-semibold">
+                  +{importPreview.newCount} wallet baru
+                </span>
+                {importPreview.totalSkipped > 0 ? (
+                  <span className="text-risk-med font-medium">
+                    · {importPreview.totalSkipped} duplikat dilewati otomatis
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Post-Import Result Summary Banner */}
+          {importSummary ? (
+            <div
+              role="status"
+              data-testid="backup-import-summary"
+              className={`rounded-[8px] px-3.5 py-3 flex items-start gap-2.5 border ${
+                importSummary.addedCount > 0 || importSummary.mode === 'replace'
+                  ? 'bg-[rgba(46,184,114,0.10)] border-perp-long/30'
+                  : 'bg-[#17130C] border-[#E5A93B]/30'
+              }`}
+            >
+              <CheckCircle2
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  importSummary.addedCount > 0 || importSummary.mode === 'replace'
+                    ? 'text-perp-long'
+                    : 'text-risk-med'
+                }`}
+                aria-hidden="true"
+              />
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="text-[12.5px] font-semibold text-text-primary">
+                  {importSummary.mode === 'replace'
+                    ? `Watchlist diganti (${importSummary.totalCount} wallet)`
+                    : importSummary.addedCount > 0
+                      ? `Impor berhasil: ${importSummary.addedCount} wallet baru masuk`
+                      : 'Tidak ada wallet baru ditambahkan'}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-text-secondary num-mono">
+                  <span>Baru masuk: {importSummary.addedCount}</span>
+                  <span>·</span>
+                  <span>Duplikat dilewati: {importSummary.skippedCount}</span>
+                  <span>·</span>
+                  <span>Total Watchlist: {importSummary.totalCount}</span>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {validationErrors.length > 0 ? (
             <div
@@ -271,12 +407,12 @@ export const BackupJsonModal = memo(function BackupJsonModal({
         <div className="px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-3.5 bg-rail border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
           <span className="text-[11px] text-text-muted">
             {importMode === 'merge'
-              ? 'Alamat duplikat dilewati agar catatan & Pin lama tetap utuh.'
-              : 'Mode Replace mengganti seluruh watchlist secara atomik di Dexie.'}
+              ? 'Alamat duplikat (case-insensitive) dilewati otomatis agar catatan & tanda Dibintangi lama tetap utuh.'
+              : 'Mode Replace mengganti seluruh watchlist secara atomik (duplikat internal tetap dilewati).'}
           </span>
           <div className="flex items-center gap-2 ml-auto">
             <Button variant="ghost" size="sm" onClick={onClose}>
-              Tutup
+              {importSummary ? 'Selesai' : 'Tutup'}
             </Button>
             <Button
               variant="primary"

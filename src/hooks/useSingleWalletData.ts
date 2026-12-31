@@ -185,6 +185,7 @@ function buildCachedEquity(snap: WalletSnapshotRecord): AccountEquityResult {
       ? 0
       : Math.max(0, snap.accountValueUsd - snap.spotTotalUsd),
     hip3PerpAccountValueUsd: 0,
+    withdrawableUsd: null,
     spotTotalUsd: snap.spotTotalUsd,
     spotStableUsd: snap.spotStableUsd,
     spotNonStableUsd: snap.spotNonStableUsd,

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   Pencil,
@@ -14,6 +18,7 @@ import type { WsConnectionStatus } from '../../services/wsManager';
 import { formatCompactUsd, shortenAddress } from '../../utils/format';
 import { formatWibTime } from '../../utils/timeWib';
 import { StatusBadge, type StatusBadgeTone } from '../ui/Primitives';
+import { HeroNumber } from './HeroNumber';
 
 interface WalletHeaderProps {
   address: string;
@@ -34,6 +39,13 @@ interface WalletHeaderProps {
   hasError: boolean;
   lastUpdatedAt: number | null;
   hideBalances: boolean;
+  isBorrowLendLoading?: boolean;
+  isMarketMaker?: boolean;
+  backLabel?: string;
+  totalWallets?: number;
+  onBackToList?: () => void;
+  onPrevWallet?: () => void;
+  onNextWallet?: () => void;
   onTogglePin: () => void;
   onOpenEdit: () => void;
   onRefresh: () => void;
@@ -54,15 +66,44 @@ function getLiveStatusMeta(params: {
     return { tone: 'live', label: 'WS Live', pulse: false };
   }
   if (params.wsStatus === 'reconnecting' || params.wsStatus === 'connecting') {
-    return { tone: 'reconnecting', label: 'Reconnecting', pulse: true };
+    return { tone: 'reconnecting', label: 'Menghubungkan', pulse: true };
   }
   return { tone: 'offline', label: 'Offline', pulse: false };
 }
 
+function getModeLabel(mode: UserAbstractionMode | null): string | null {
+  switch (mode) {
+    case 'unifiedAccount':
+      return 'Unified Account';
+    case 'portfolioMargin':
+      return 'Portfolio Margin';
+    case 'dexAbstraction':
+      return 'Dex Abstraction';
+    case 'default':
+      return 'Standard';
+    case 'disabled':
+      return 'Standard (Non-Unified)';
+    default:
+      return null;
+  }
+}
+
+function getInitials(label: string, address: string): string {
+  const cleaned = label.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase();
+  }
+  if (words.length === 1 && words[0]!.length >= 2) {
+    return words[0]!.slice(0, 2).toUpperCase();
+  }
+  return address.slice(2, 4).toUpperCase();
+}
+
 /**
- * Row 2 Left Panel (`35%`) of Detail Wallet Bento Grid — Identitas & Alokasi Wallet.
- * Displays label, address + copy, ghost explorer links (Arkham/Hypurrscan/Hyperdash/Explorer),
- * WS status, and Perp vs Spot allocation bar.
+ * Compact Identity & Hero Equity Header on `Detail Wallet`:
+ * - Clean top utility strip outside the card (Kembali, Prev/Next, clear live status + separate Refresh, Star, Edit)
+ * - Compact single-block Identity + Hero Total Equity card with `Explorer ▾` dropdown (zero wasted vertical rows on 390px!)
  */
 export function WalletHeader({
   address,
@@ -72,8 +113,6 @@ export function WalletHeader({
   pinned,
   mode,
   activeHip3Dexs,
-  subAccountCount,
-  positionCount,
   equity,
   isLeader,
   wsStatus,
@@ -83,14 +122,28 @@ export function WalletHeader({
   hasError,
   lastUpdatedAt,
   hideBalances,
+  isBorrowLendLoading = false,
+  isMarketMaker = false,
+  backLabel = 'Kembali',
+  onBackToList,
+  onPrevWallet,
+  onNextWallet,
   onTogglePin,
   onOpenEdit,
   onRefresh,
 }: WalletHeaderProps) {
   const [copied, setCopied] = useState(false);
+  const [explorerOpen, setExplorerOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const explorerRef = useRef<HTMLDivElement | null>(null);
+
   const links = getExplorerLinks(address);
   const liveStatus = getLiveStatusMeta({ isLeader, wsStatus, hasError });
+  const modeLabel = getModeLabel(mode);
+  const isIncomplete = equity?.balanceStatus === 'belum lengkap';
+  const totalPerpEquity = equity
+    ? equity.mainPerpAccountValueUsd + equity.hip3PerpAccountValueUsd
+    : 0;
 
   useEffect(() => {
     return () => {
@@ -100,6 +153,24 @@ export function WalletHeader({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!explorerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (explorerRef.current && !explorerRef.current.contains(e.target as Node)) {
+        setExplorerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExplorerOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [explorerOpen]);
 
   const handleCopy = async () => {
     try {
@@ -117,275 +188,283 @@ export function WalletHeader({
     }
   };
 
-  // Allocation breakdown (Perp Margin/Equity vs Spot Non-Stable vs Stablecoin/B&L)
-  const perpEquityUsd = equity
-    ? equity.requiresBorrowLend
-      ? Math.max(0, equity.accountValueUsd - equity.spotTotalUsd)
-      : Math.max(0, equity.mainPerpAccountValueUsd + equity.hip3PerpAccountValueUsd)
-    : 0;
-  const spotNonStableUsd = equity ? Math.max(0, equity.spotNonStableUsd) : 0;
-  const spotStableUsd = equity ? Math.max(0, equity.spotStableUsd) : 0;
-  const allocSum = perpEquityUsd + spotNonStableUsd + spotStableUsd;
-
-  const perpPct = allocSum > 1e-6 ? (perpEquityUsd / allocSum) * 100 : 0;
-  const spotNonStablePct = allocSum > 1e-6 ? (spotNonStableUsd / allocSum) * 100 : 0;
-  const spotStablePct = allocSum > 1e-6 ? (spotStableUsd / allocSum) * 100 : 0;
-
-  const allocSegments = [
-    {
-      id: 'perp',
-      label: equity?.requiresBorrowLend ? 'Borrow / Lend & Perp' : 'Perp Margin',
-      usd: perpEquityUsd,
-      pct: perpPct,
-      barClass: 'bg-accent-brand',
-      dotClass: 'bg-accent-brand',
-      pctClass: 'text-accent-brand',
-    },
-    {
-      id: 'spot-nonstable',
-      label: 'Spot Non-Stablecoin',
-      usd: spotNonStableUsd,
-      pct: spotNonStablePct,
-      barClass: 'bg-spot-buy',
-      dotClass: 'bg-spot-buy',
-      pctClass: 'text-spot-buy',
-    },
-    {
-      id: 'spot-stable',
-      label: 'Kas Stablecoin',
-      usd: spotStableUsd,
-      pct: spotStablePct,
-      barClass: 'bg-perp-long',
-      dotClass: 'bg-perp-long',
-      pctClass: 'text-perp-long',
-    },
-  ];
+  const explorerItems = [
+    { href: links.arkham, name: 'Arkham Intelligence' },
+    { href: links.hypurrscan, name: 'Hypurrscan' },
+    { href: links.hyperdash, name: 'Hyperdash' },
+    { href: links.hyperliquid, name: 'Hyperliquid Explorer' },
+  ] as const;
 
   return (
-    <section
-      aria-label="Identitas dan Alokasi Wallet"
-      className="p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0"
-    >
-      {/* Top: Identity, Address, WS Status & Explorer Ghost Links */}
-      <div className="space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <h1 className="text-[16px] leading-[22px] font-bold tracking-[-0.015em] text-text-primary truncate">
-                {label}
-              </h1>
+    <div className="space-y-2.5 min-w-0">
+      {/* Slim Top Navigation & Action Strip (outside card — eliminates duplicated nested header row) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {onBackToList ? (
+            <button
+              type="button"
+              onClick={onBackToList}
+              title={backLabel}
+              className="h-[40px] sm:h-[32px] px-3.5 sm:px-3 rounded-full bg-surface-panel hover:bg-surface-elevated border border-border-default hover:border-border-strong inline-flex items-center gap-1.5 text-[12.5px] sm:text-[12px] font-medium text-text-body hover:text-text-primary transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
+              <span>Kembali</span>
+            </button>
+          ) : null}
+
+          {onPrevWallet && onNextWallet ? (
+            <div
+              role="group"
+              aria-label="Pindah antar wallet"
+              className="inline-flex items-center rounded-full bg-surface-panel border border-border-default overflow-hidden shrink-0"
+            >
               <button
                 type="button"
-                onClick={onTogglePin}
-                title={pinned ? 'Lepas Pin wallet' : 'Pin wallet (prioritas live WS)'}
-                aria-label={pinned ? 'Lepas Pin wallet' : 'Pin wallet'}
-                className="w-8 h-8 sm:w-auto sm:h-auto p-1 rounded-[6px] sm:rounded-[5px] hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer"
+                onClick={onPrevWallet}
+                title="Wallet sebelumnya"
+                aria-label="Wallet sebelumnya"
+                className="h-[40px] w-[40px] sm:h-[32px] sm:w-[32px] flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer border-r border-border-default"
               >
-                <Star
-                  className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
-                    pinned
-                      ? 'text-risk-med fill-risk-med'
-                      : 'text-text-dim hover:text-text-body'
-                  }`}
-                />
+                <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                onClick={onOpenEdit}
-                title="Edit label, catatan & tag wallet"
-                aria-label="Edit wallet"
-                className="w-8 h-8 sm:w-auto sm:h-auto p-1 rounded-[6px] sm:rounded-[5px] text-text-dim hover:text-text-primary hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer"
+                onClick={onNextWallet}
+                title="Wallet berikutnya"
+                aria-label="Wallet berikutnya"
+                className="h-[40px] w-[40px] sm:h-[32px] sm:w-[32px] flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
               >
-                <Pencil className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
               </button>
             </div>
+          ) : null}
 
-            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-              <button
-                type="button"
-                onClick={handleCopy}
-                title={`Salin alamat: ${address}`}
-                className="inline-flex items-center gap-1.5 py-1 -my-1 text-text-secondary hover:text-text-primary num-mono transition-colors cursor-pointer"
-              >
-                <span>{shortenAddress(address, 8, 6)}</span>
-                {copied ? (
-                  <Check className="w-3 h-3 text-perp-long" />
-                ) : (
-                  <Copy className="w-3 h-3 text-text-muted" />
-                )}
-              </button>
-              {mode ? (
-                <span className="text-text-muted num-mono">· {mode}</span>
-              ) : null}
-            </div>
-          </div>
-
-          {/* WS Live / Passive Status + Refresh */}
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={!isLeader || isLoading || isRefreshing}
-            title={
-              isLeader
-                ? 'Muat ulang data wallet ini'
-                : 'Mode Pasif: klik Ambil Alih untuk menyegarkan'
-            }
-            className="inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:cursor-default"
-          >
-            <StatusBadge tone={liveStatus.tone} dot pulse={liveStatus.pulse}>
-              {liveStatus.label}
-            </StatusBadge>
-            {isLeader ? (
-              <RefreshCw
-                className={`w-3 h-3 text-text-muted hover:text-text-primary ${
-                  isLoading || isRefreshing ? 'animate-spin text-accent-brand' : ''
-                }`}
-              />
-            ) : null}
-          </button>
+          {lastUpdatedAt ? (
+            <span className="hidden md:inline text-[11px] text-text-muted num-mono pl-1 truncate">
+              {!isLeader
+                ? `Cache · ${formatWibTime(lastUpdatedAt)}`
+                : isFromCache && isRefreshing
+                  ? 'Menyegarkan…'
+                  : `Sinkron ${formatWibTime(lastUpdatedAt)}`}
+            </span>
+          ) : null}
         </div>
 
-        {/* Tags, HIP-3 Badges & Note */}
-        {(tags.length > 0 || activeHip3Dexs.length > 0 || (note && note.trim().length > 0)) ? (
-          <div className="space-y-1.5">
-            {(tags.length > 0 || activeHip3Dexs.length > 0) ? (
+        {/* Distinct Status Badge + Separate Explicit Refresh, Star, Edit Controls */}
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          <StatusBadge
+            tone={liveStatus.tone}
+            dot
+            pulse={liveStatus.pulse}
+            className="hidden sm:inline-flex h-[32px] px-2.5 rounded-full text-[11px]"
+          >
+            {liveStatus.label}
+          </StatusBadge>
+
+          {isLeader ? (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isLoading || isRefreshing}
+              title="Muat ulang data wallet ini sekarang"
+              aria-label="Segarkan data wallet"
+              className="h-[40px] w-[40px] sm:w-auto sm:h-[32px] sm:px-3 rounded-full bg-surface-panel hover:bg-surface-elevated border border-border-default hover:border-border-strong inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-text-secondary hover:text-text-primary transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
+                  isLoading || isRefreshing ? 'animate-spin text-accent-blue' : ''
+                }`}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">Segarkan</span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={onTogglePin}
+            title={pinned ? 'Lepas dari Dibintangi' : 'Tandai Dibintangi (prioritas live WS)'}
+            aria-label={pinned ? 'Lepas dari Dibintangi' : 'Tandai Dibintangi'}
+            aria-pressed={pinned}
+            className={`h-[40px] w-[40px] sm:h-[32px] sm:w-[32px] rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
+              pinned
+                ? 'bg-[rgba(245,158,11,0.14)] border-risk-med/35 text-risk-med'
+                : 'bg-surface-panel hover:bg-surface-elevated border-border-default text-text-muted hover:text-text-primary'
+            }`}
+          >
+            <Star className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${pinned ? 'fill-risk-med' : ''}`} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenEdit}
+            title="Edit label, catatan & tag wallet"
+            aria-label="Edit wallet"
+            className="h-[40px] w-[40px] sm:w-auto sm:h-[32px] sm:px-3 rounded-full bg-surface-panel hover:bg-surface-elevated border border-border-default hover:border-border-strong inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5 sm:w-3 sm:h-3" aria-hidden="true" />
+            <span className="hidden sm:inline">Edit</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Matte Identity & Hero Equity Card */}
+      <section
+        aria-label="Identitas dan Ekuitas Wallet"
+        className="rounded-[16px] bg-surface-panel border border-white/[0.075] p-3.5 sm:p-5 min-w-0"
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+          {/* Left: Identity, Copy Address, Compact Explorer Menu, Tags */}
+          <div className="flex items-start gap-3 min-w-0">
+            <span
+              aria-hidden="true"
+              className="w-[38px] h-[38px] sm:w-[44px] sm:h-[44px] rounded-[10px] bg-surface-elevated border border-white/[0.1] flex items-center justify-center text-[13px] sm:text-[14px] font-semibold text-text-primary num-mono shrink-0"
+            >
+              {getInitials(label, address)}
+            </span>
+
+            <div className="min-w-0 space-y-1.5 flex-1">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h1 className="text-[17px] sm:text-[20px] leading-[22px] sm:leading-[25px] font-semibold tracking-[-0.02em] text-text-primary truncate max-w-full">
+                  {label}
+                </h1>
+                {isMarketMaker ? (
+                  <span className="px-1.5 py-0.5 rounded-[5px] bg-[rgba(245,158,11,0.14)] border border-risk-med/30 text-[10px] font-semibold text-risk-med shrink-0">
+                    MM
+                  </span>
+                ) : null}
+                {modeLabel ? (
+                  <span className="px-1.5 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[10px] font-medium text-text-secondary shrink-0">
+                    {modeLabel}
+                  </span>
+                ) : null}
+              </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  title={`Salin alamat: ${address}`}
+                  className="h-[34px] sm:h-[26px] px-3 sm:px-2.5 rounded-[7px] sm:rounded-[6px] bg-surface-input hover:bg-surface-hover border border-border-default inline-flex items-center gap-1.5 text-[11.5px] sm:text-[11px] text-text-secondary hover:text-text-primary num-mono transition-colors cursor-pointer"
+                >
+                  <span>{shortenAddress(address, 6, 4)}</span>
+                  {copied ? (
+                    <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-perp-long" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-text-muted" aria-hidden="true" />
+                  )}
+                </button>
+
+                {/* Compact Explorer Dropdown (replaces full bottom row of 4 external buttons) */}
+                <div ref={explorerRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setExplorerOpen((prev) => !prev)}
+                    aria-expanded={explorerOpen}
+                    aria-haspopup="menu"
+                    className="h-[34px] sm:h-[26px] px-3 sm:px-2.5 rounded-[7px] sm:rounded-[6px] bg-surface-input hover:bg-surface-hover border border-border-default inline-flex items-center gap-1 text-[11.5px] sm:text-[11px] font-medium text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-text-muted" aria-hidden="true" />
+                    <span>Explorer</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 sm:w-3 sm:h-3 text-text-muted transition-transform ${
+                        explorerOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {explorerOpen ? (
+                    <div
+                      role="menu"
+                      aria-label="Tautan explorer eksternal"
+                      className="absolute left-0 top-[calc(100%+6px)] w-[196px] rounded-[12px] bg-[#16161B] border border-white/[0.13] shadow-2xl p-1.5 z-40"
+                    >
+                      {explorerItems.map((ext) => (
+                        <a
+                          key={ext.name}
+                          role="menuitem"
+                          href={ext.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setExplorerOpen(false)}
+                          className="w-full px-2.5 py-2 rounded-[8px] text-[12px] font-medium text-text-body hover:text-text-primary hover:bg-white/[0.05] flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <span className="truncate">{ext.name}</span>
+                          <ExternalLink className="w-3 h-3 text-text-muted shrink-0" aria-hidden="true" />
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
                 {activeHip3Dexs.map((dex) => (
                   <span
                     key={dex}
-                    className="px-1.5 py-0.5 rounded-[4px] bg-[rgba(167,139,250,0.13)] text-hip3 text-[10px] font-semibold"
+                    className="px-1.5 py-0.5 rounded-[5px] bg-[rgba(155,138,251,0.14)] text-hip3 text-[10px] font-semibold"
                   >
                     HIP-3 · {dex}
                   </span>
                 ))}
+
                 {tags.map((t) => (
                   <span
                     key={t}
-                    className="px-1.5 py-0.5 rounded-[4px] bg-surface-elevated border border-border-default text-[10px] font-medium text-text-secondary"
+                    className="px-1.5 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[10px] font-medium text-text-secondary"
                   >
                     {t}
                   </span>
                 ))}
               </div>
-            ) : null}
 
-            {note && note.trim().length > 0 ? (
-              <p className="text-[11.5px] text-text-muted leading-[1.45] line-clamp-2">
-                {note}
-              </p>
-            ) : null}
+              {note && note.trim().length > 0 ? (
+                <p className="text-[11.5px] text-text-muted leading-[1.4] max-w-[65ch] line-clamp-1 sm:line-clamp-2">
+                  {note}
+                </p>
+              ) : null}
+            </div>
           </div>
-        ) : null}
 
-        {/* External Explorer Ghost Links */}
-        <nav
-          aria-label="Tautan explorer eksternal"
-          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] sm:text-[11px] text-text-secondary pt-0.5"
-        >
-          <a
-            href={links.arkham}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
-          >
-            <span>Arkham</span>
-            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
-          </a>
-          <span className="text-text-dim">·</span>
-          <a
-            href={links.hypurrscan}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
-          >
-            <span>Hypurrscan</span>
-            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
-          </a>
-          <span className="text-text-dim">·</span>
-          <a
-            href={links.hyperdash}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
-          >
-            <span>Hyperdash</span>
-            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
-          </a>
-          <span className="text-text-dim">·</span>
-          <a
-            href={links.hyperliquid}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 py-1 sm:py-0 hover:text-accent-brand transition-colors"
-          >
-            <span>Explorer</span>
-            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
-          </a>
-        </nav>
-      </div>
+          {/* Right: Authoritative Hero Total Equity */}
+          {equity ? (
+            <div className="md:text-right flex items-end justify-between md:block gap-3 shrink-0 pt-2.5 md:pt-0 border-t md:border-t-0 border-white/[0.06]">
+              <div className="space-y-0.5">
+                <div className="flex items-center md:justify-end gap-1.5">
+                  <span className="text-[10.5px] font-medium text-text-muted uppercase tracking-[0.06em]">
+                    Total Ekuitas
+                  </span>
+                  {isIncomplete ? (
+                    <StatusBadge
+                      tone="provisional"
+                      className="text-[9.5px] px-1.5 py-0"
+                      title="Ekuitas borrowLendUserState sedang ditarik atau belum tersedia (TTL 1 jam)"
+                    >
+                      {isBorrowLendLoading ? 'Memuat B/L' : 'Belum lengkap'}
+                    </StatusBadge>
+                  ) : null}
+                </div>
 
-      {/* Bottom: Perp vs Spot Allocation Stepped Horizontal Bar + Breakdown */}
-      <div className="pt-3.5 border-t border-white/[0.06] space-y-3">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="font-semibold text-text-body">Alokasi Perp vs Spot</span>
-          <span className="text-text-muted num-mono">
-            {positionCount} posisi
-            {subAccountCount !== null ? ` · ${subAccountCount} sub` : ''}
-          </span>
-        </div>
+                <div className="text-[24px] sm:text-[30px] leading-[28px] sm:leading-[34px] font-semibold tracking-[-0.025em] text-text-primary">
+                  <HeroNumber value={equity.accountValueUsd} hideBalances={hideBalances} />
+                </div>
+              </div>
 
-        {/* Chunky Horizontal Segmented Ratio Bar */}
-        <div className="space-y-1.5">
-          {allocSum > 1e-6 ? (
-            <div className="flex items-end gap-1.5">
-              {allocSegments
-                .filter((s) => s.pct > 0.5)
-                .map((seg) => (
-                  <div
-                    key={seg.id}
-                    style={{ flexBasis: `${Math.max(16, seg.pct)}%` }}
-                    className="min-w-0 space-y-1"
-                  >
-                    <div className={`text-[10px] font-semibold num-mono truncate ${seg.pctClass}`}>
-                      {seg.pct.toFixed(0)}%
-                    </div>
-                    <div className={`h-[18px] w-full rounded-[4px] ${seg.barClass}`} />
+              <div className="text-right text-[11px] text-text-muted num-mono space-y-0.5">
+                <div>
+                  {equity.requiresBorrowLend
+                    ? `Spot ${formatCompactUsd(equity.spotTotalUsd, { hideBalances })} · B/L ${formatCompactUsd(equity.netBorrowLendUsd, { signed: true, hideBalances })}`
+                    : `Perp ${formatCompactUsd(totalPerpEquity, { hideBalances })} · Spot ${formatCompactUsd(equity.spotTotalUsd, { hideBalances })}`}
+                </div>
+                {lastUpdatedAt ? (
+                  <div className="md:hidden text-[10px] text-text-dim">
+                    {formatWibTime(lastUpdatedAt)}
                   </div>
-                ))}
+                ) : null}
+              </div>
             </div>
-          ) : (
-            <div className="h-[18px] w-full rounded-[4px] bg-surface-elevated" />
-          )}
+          ) : null}
         </div>
-
-        {/* Breakdown Rows */}
-        <div className="divide-y divide-white/[0.05]">
-          {allocSegments.map((seg) => (
-            <div
-              key={seg.id}
-              className="py-1.5 flex items-center justify-between gap-2 text-[11.5px]"
-            >
-              <span className="inline-flex items-center gap-2 text-text-secondary truncate">
-                <span className={`w-2 h-2 rounded-full shrink-0 ${seg.dotClass}`} />
-                <span className="truncate">{seg.label}</span>
-              </span>
-              <span className="num-mono font-semibold text-text-primary shrink-0">
-                {formatCompactUsd(seg.usd, { hideBalances })}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        {lastUpdatedAt ? (
-          <div className="text-[10.5px] text-text-muted num-mono">
-            {!isLeader
-              ? `Cache Dexie · ${formatWibTime(lastUpdatedAt)}`
-              : isFromCache && isRefreshing
-                ? 'Cache · menyegarkan...'
-                : `Sinkron ${formatWibTime(lastUpdatedAt)}`}
-          </div>
-        ) : null}
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

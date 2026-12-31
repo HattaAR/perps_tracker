@@ -1,31 +1,56 @@
 import { useMemo, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { ChevronRight, ShieldCheck } from 'lucide-react';
 import { selectLiquidationRiskPositions } from '../../domain';
 import type { WalletSnapshotRecord, WatchlistWalletRecord } from '../../db/trackerDb';
 import { useLiveMidsForCoins } from '../../store/liveMidsStore';
 import { formatCompactUsd, formatPrice, shortenAddress } from '../../utils/format';
-import { StatusBadge } from '../ui/Primitives';
+import { SearchInput, StatusBadge } from '../ui/Primitives';
 
 interface OverviewLiqRiskTableProps {
   wallets: readonly WatchlistWalletRecord[];
   snapshots: readonly WalletSnapshotRecord[];
   excludeMarketMakers: boolean;
   hideBalances: boolean;
+  includeMediumRisk?: boolean;
+  onChangeIncludeMediumRisk?: (next: boolean) => void;
   onSelectWalletPerp: (address: string) => void;
 }
 
+const MIN_SIZE_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: 'Semua Size' },
+  { value: 100_000, label: '≥ $100K' },
+  { value: 500_000, label: '≥ $500K' },
+  { value: 1_000_000, label: '≥ $1M' },
+];
+
 /**
- * Embedded borderless Liquidation Risk table for Row 3 Tab 2 (`Risiko Likuidasi`).
- * Subscribes granularly via `useLiveMidsForCoins(..., 1_000)` only to held Perp coins.
+ * Liquidation Risk Radar Table (`T10`, `F12`, `B1`):
+ * - Controlled/uncontrolled `includeMediumRisk` so clicking Med card activates Med view immediately
+ * - Coin/Wallet search + Minimum Position Size USD filter (`≥ $100K / $500K / $1M`)
+ * - Displays live **Total At-Risk USD** right in the header strip
  */
 export function OverviewLiqRiskTable({
   wallets,
   snapshots,
   excludeMarketMakers,
   hideBalances,
+  includeMediumRisk: controlledIncludeMed,
+  onChangeIncludeMediumRisk,
   onSelectWalletPerp,
 }: OverviewLiqRiskTableProps) {
-  const [includeMediumRisk, setIncludeMediumRisk] = useState(false);
+  const [internalIncludeMed, setInternalIncludeMed] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [minPositionUsd, setMinPositionUsd] = useState<number>(0);
+
+  const includeMediumRisk = controlledIncludeMed ?? internalIncludeMed;
+  const toggleIncludeMed = () => {
+    const next = !includeMediumRisk;
+    if (onChangeIncludeMediumRisk) {
+      onChangeIncludeMediumRisk(next);
+    } else {
+      setInternalIncludeMed(next);
+    }
+  };
 
   const watchedPerpCoins = useMemo(() => {
     const coins = new Set<string>();
@@ -39,7 +64,7 @@ export function OverviewLiqRiskTable({
 
   const liveMids = useLiveMidsForCoins(watchedPerpCoins, 1_000);
 
-  const riskyPositions = useMemo(
+  const baseRiskyPositions = useMemo(
     () =>
       selectLiquidationRiskPositions({
         wallets,
@@ -51,34 +76,106 @@ export function OverviewLiqRiskTable({
     [wallets, snapshots, includeMediumRisk, excludeMarketMakers, liveMids],
   );
 
+  const riskyPositions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return baseRiskyPositions.filter((pos) => {
+      if (minPositionUsd > 0 && pos.positionValueUsd < minPositionUsd) return false;
+      if (q) {
+        return (
+          pos.ticker.toLowerCase().includes(q) ||
+          pos.coin.toLowerCase().includes(q) ||
+          pos.walletLabel.toLowerCase().includes(q) ||
+          pos.walletAddress.toLowerCase().includes(q) ||
+          (pos.hip3Badge?.toLowerCase().includes(q) ?? false)
+        );
+      }
+      return true;
+    });
+  }, [baseRiskyPositions, minPositionUsd, searchQuery]);
+
+  const totalAtRiskUsd = useMemo(
+    () => riskyPositions.reduce((sum, p) => sum + p.positionValueUsd, 0),
+    [riskyPositions],
+  );
+
   return (
     <div id="overview-liq-risk" aria-label="Daftar Posisi Berisiko Likuidasi">
-      {/* Inline Sub-Toolbar */}
-      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5">
-        <span className="text-[11.5px] text-text-muted num-mono">
-          {includeMediumRisk ? 'High (< 5%) & Med (5%–10%)' : 'High (< 5%)'} ·{' '}
-          {riskyPositions.length} posisi ditemukan
-        </span>
+      {/* Inline Filter & Total At-Risk Summary Toolbar (`F12`, `B1`) */}
+      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] num-mono">
+            <span className="text-text-muted">
+              {includeMediumRisk ? 'High (<5%) & Med (5%–10%)' : 'High (<5%)'} ·{' '}
+              <strong className="text-text-primary">{riskyPositions.length}</strong> posisi
+            </span>
+            {totalAtRiskUsd > 0 ? (
+              <>
+                <span className="text-text-dim" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-perp-short font-semibold">
+                  Total Terancam: {formatCompactUsd(totalAtRiskUsd, { hideBalances })}
+                </span>
+              </>
+            ) : null}
+          </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={includeMediumRisk}
-          onClick={() => setIncludeMediumRisk((prev) => !prev)}
-          className={`h-[34px] sm:h-[26px] px-3 sm:px-2.5 rounded-[6px] border inline-flex items-center gap-1.5 text-[11.5px] sm:text-[11px] font-medium transition-colors cursor-pointer ${
-            includeMediumRisk
-              ? 'bg-[#221A0E] border-[#E5A93B]/40 text-[#FDE68A]'
-              : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`w-1.5 h-1.5 rounded-full ${
-              includeMediumRisk ? 'bg-risk-med' : 'bg-text-dim'
+          <button
+            type="button"
+            role="switch"
+            aria-checked={includeMediumRisk}
+            onClick={toggleIncludeMed}
+            className={`h-[36px] sm:h-[26px] px-3 sm:px-2.5 rounded-full border inline-flex items-center gap-1.5 text-[11.5px] sm:text-[11px] font-medium transition-colors cursor-pointer ${
+              includeMediumRisk
+                ? 'bg-[#221A0E] border-[#E5A93B]/40 text-[#FDE68A]'
+                : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
             }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full ${
+                includeMediumRisk ? 'bg-risk-med' : 'bg-text-dim'
+              }`}
+            />
+            <span>Tampilkan Med (5%–10%)</span>
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <SearchInput
+            value={searchQuery}
+            onValueChange={setSearchQuery}
+            placeholder="Cari koin atau wallet…"
+            aria-label="Filter posisi berisiko likuidasi"
+            size="xs"
+            containerClassName="w-full sm:w-[210px]"
           />
-          <span>Tampilkan Med (5%–10%)</span>
-        </button>
+
+          <div
+            role="group"
+            aria-label="Filter ukuran posisi minimum"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar sm:ml-auto"
+          >
+            {MIN_SIZE_PRESETS.map((preset) => {
+              const active = minPositionUsd === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMinPositionUsd(preset.value)}
+                  className={`h-[36px] sm:h-[26px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] num-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
+                      : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {riskyPositions.length === 0 ? (
@@ -87,12 +184,16 @@ export function OverviewLiqRiskTable({
             <ShieldCheck className="w-4 h-4" aria-hidden="true" />
           </div>
           <p className="text-[13px] font-medium text-text-body">
-            Tidak ada posisi berisiko likuidasi saat ini
+            {searchQuery.trim() || minPositionUsd > 0
+              ? 'Tidak ada posisi berisiko cocok dengan filter saat ini'
+              : 'Tidak ada posisi berisiko likuidasi saat ini'}
           </p>
           <p className="text-[11.5px] text-text-muted max-w-[420px] mx-auto">
-            {includeMediumRisk
-              ? 'Seluruh posisi Perp lintas watchlist berada pada jarak aman (≥ 10% dari harga likuidasi).'
-              : 'Seluruh posisi Perp lintas watchlist memiliki jarak ≥ 5% dari harga likuidasi.'}
+            {searchQuery.trim() || minPositionUsd > 0
+              ? 'Hapus pencarian atau pilih "Semua Size" untuk melihat seluruh posisi berisiko.'
+              : includeMediumRisk
+                ? 'Seluruh posisi Perp lintas watchlist berada pada jarak aman (≥ 10% dari harga likuidasi).'
+                : 'Seluruh posisi Perp lintas watchlist memiliki jarak ≥ 5% dari harga likuidasi.'}
           </p>
         </div>
       ) : (
@@ -106,7 +207,8 @@ export function OverviewLiqRiskTable({
                   <th className="px-3 text-right">Size USD</th>
                   <th className="px-3 text-right">Mark / Liq. Price</th>
                   <th className="px-3 text-right">Jarak &amp; Risiko</th>
-                  <th className="pl-3 pr-5 text-right">uPnL (Est.)</th>
+                  <th className="pl-3 pr-2 text-right">uPnL (Est.)</th>
+                  <th className="w-[28px] pr-3" aria-label="Buka detail" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05]">
@@ -127,7 +229,7 @@ export function OverviewLiqRiskTable({
                           onSelectWalletPerp(pos.walletAddress);
                         }
                       }}
-                      className="h-[52px] hover:bg-white/[0.025] focus:bg-white/[0.04] transition-colors cursor-pointer"
+                      className="group h-[52px] hover:bg-white/[0.025] focus:bg-white/[0.04] transition-colors cursor-pointer"
                     >
                       <td className="pl-5 pr-3 align-middle">
                         <div className="text-[12.5px] font-semibold text-text-primary truncate max-w-[175px]">
@@ -194,7 +296,7 @@ export function OverviewLiqRiskTable({
                         </div>
                       </td>
 
-                      <td className="pl-3 pr-5 text-right align-middle num-mono">
+                      <td className="pl-3 pr-2 text-right align-middle num-mono">
                         <span
                           className={`text-[12.5px] font-semibold ${
                             pos.unrealizedPnlUsd >= 0 ? 'text-perp-long' : 'text-perp-short'
@@ -205,6 +307,13 @@ export function OverviewLiqRiskTable({
                             hideBalances,
                           })}
                         </span>
+                      </td>
+
+                      <td className="pr-3.5 text-right align-middle">
+                        <ChevronRight
+                          className="w-3.5 h-3.5 text-text-dim group-hover:text-text-primary inline-block transition-colors"
+                          aria-hidden="true"
+                        />
                       </td>
                     </tr>
                   );

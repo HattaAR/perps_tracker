@@ -1,19 +1,60 @@
 import { isStablecoinSymbol } from '../constants/stablecoins';
 import {
   normalizeWalletAddress,
+  type PortfolioCacheRecord,
   type StoredFillRecord,
   type TrackerDatabase,
   type WalletSnapshotRecord,
   type WalletStatusBadge,
   type WatchlistWalletRecord,
 } from '../db/trackerDb';
+import type { Portfolio } from '../schemas/hyperliquidApi';
 import type { SpotFlowDirection, TokenSpotFlow } from './fills';
 import { getStartOfTodayWibMs, getWibDayKey } from '../utils/timeWib';
 import { throwIfAborted, yieldToMainThread } from '../utils/yieldMainThread';
 
 export type WatchlistFilterMode = 'ALL' | 'PINNED' | 'PERP_ACTIVE' | 'PERP' | 'SPOT';
-export type WatchlistSortMode = 'accountValue' | 'uPnl' | 'lastActive' | 'addedAt';
+export type WatchlistPnlFilter = 'ALL' | 'PROFIT' | 'LOSS';
+export type WatchlistPnlBasis = 'activeUPnl' | '7d' | '30d' | 'allTime';
+export type WatchlistSortMode = 'accountValue' | 'uPnl' | 'marginUsed' | 'lastActive' | 'addedAt';
 export type AggregationCompleteness = 'complete' | 'partial' | 'empty';
+
+export const WATCHLIST_PNL_BASIS_META: Readonly<
+  Record<
+    WatchlistPnlBasis,
+    {
+      shortLabel: string;
+      label: string;
+      sortLabel: string;
+      sourceHint: string;
+    }
+  >
+> = {
+  activeUPnl: {
+    shortLabel: 'uPnL Aktif',
+    label: 'uPnL Aktif',
+    sortLabel: 'uPnL Aktif',
+    sourceHint: 'Posisi perp terbuka (clearinghouseState)',
+  },
+  '7d': {
+    shortLabel: '7D',
+    label: 'PnL 7D',
+    sortLabel: 'PnL 7D',
+    sourceHint: 'Kumulatif 7 hari (portfolio · week)',
+  },
+  '30d': {
+    shortLabel: '30D',
+    label: 'PnL 30D',
+    sortLabel: 'PnL 30D',
+    sourceHint: 'Kumulatif 30 hari (portfolio · month)',
+  },
+  allTime: {
+    shortLabel: 'All-Time',
+    label: 'PnL All-Time',
+    sortLabel: 'PnL All-Time',
+    sourceHint: 'Kumulatif sepanjang waktu (portfolio · allTime)',
+  },
+};
 
 export interface WatchlistAggregationResult {
   /** Perp Exposure (strictly isolated from Spot) */
@@ -46,15 +87,108 @@ export interface WatchlistAggregationResult {
 export interface WatchlistRowWithSnapshot {
   wallet: WatchlistWalletRecord;
   snapshot: WalletSnapshotRecord | null;
+  /**
+   * Single source of truth numeric PnL (USD) for the selected `pnlBasis`.
+   * Strictly `null` when data is not loaded yet or non-finite; `0` when loaded and flat.
+   * Used identically by card display, Profit/Loss filter, and numeric sorting.
+   */
+  pnlValueUsd: number | null;
+  pnlBasis: WatchlistPnlBasis;
 }
 
 export interface FilterSortWatchlistOptions {
   query?: string;
   filter?: WatchlistFilterMode;
+  pinnedOnly?: boolean;
+  excludeMarketMakers?: boolean;
+  matchPositionCoins?: boolean;
+  minEquityUsd?: number | null;
+  pnlFilter?: WatchlistPnlFilter;
+  pnlBasis?: WatchlistPnlBasis;
+  portfoliosByAddress?:
+    | ReadonlyMap<string, Pick<PortfolioCacheRecord, 'portfolio'>>
+    | Readonly<Record<string, Pick<PortfolioCacheRecord, 'portfolio'>>>;
   tag?: string | null;
   sortBy?: WatchlistSortMode;
   sortDirection?: 'desc' | 'asc';
   pinFirst?: boolean;
+}
+
+/**
+ * Safely coerces a numeric candidate into a finite JS `number`, or returns `null`
+ * for `null`, `undefined`, empty string, `NaN`, or `±Infinity`.
+ */
+export function toFiniteNumberOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Extracts the latest finite PnL (USD) from a Hyperliquid `portfolio` response
+ * for a uniform period key (`day` | `week` | `month` | `allTime`).
+ * Returns `null` if the portfolio or period entry is not loaded yet.
+ */
+export function extractPortfolioPeriodPnl(
+  portfolio: Portfolio | null | undefined,
+  periodKey: 'day' | 'week' | 'month' | 'allTime',
+): number | null {
+  if (!portfolio || !Array.isArray(portfolio)) return null;
+  const entry = portfolio.find(([period]) => period === periodKey);
+  if (!entry) return null;
+  const history = entry[1]?.pnlHistory;
+  if (!Array.isArray(history)) return null;
+  if (history.length === 0) return 0;
+
+  let latestTs = -Infinity;
+  let latestVal: number | null = null;
+  for (const point of history) {
+    if (!Array.isArray(point) || point.length < 2) continue;
+    const ts = toFiniteNumberOrNull(point[0]);
+    const val = toFiniteNumberOrNull(point[1]);
+    if (ts !== null && val !== null && ts >= latestTs) {
+      latestTs = ts;
+      latestVal = val;
+    }
+  }
+  return latestVal;
+}
+
+/**
+ * Resolves the single authoritative numeric PnL (USD) for a wallet under `pnlBasis`:
+ * - `activeUPnl`: `snapshot.perpUPnlUsd` from `clearinghouseState` (open Perp + HIP-3 positions)
+ * - `7d`: latest `pnlHistory` value from `portfolio` -> `week`
+ * - `30d`: latest `pnlHistory` value from `portfolio` -> `month`
+ * - `allTime`: latest `pnlHistory` value from `portfolio` -> `allTime`
+ */
+export function getWalletPnlValue(params: {
+  snapshot: WalletSnapshotRecord | null;
+  portfolioRecord?: Pick<PortfolioCacheRecord, 'portfolio'> | null;
+  pnlBasis: WatchlistPnlBasis;
+}): number | null {
+  const { snapshot, portfolioRecord, pnlBasis } = params;
+  if (pnlBasis === 'activeUPnl') {
+    if (!snapshot) return null;
+    return toFiniteNumberOrNull(snapshot.perpUPnlUsd);
+  }
+  const periodKey = pnlBasis === '7d' ? 'week' : pnlBasis === '30d' ? 'month' : 'allTime';
+  return extractPortfolioPeriodPnl(portfolioRecord?.portfolio ?? null, periodKey);
+}
+
+/**
+ * Sums total Perpetual margin used across all active positions in a wallet snapshot.
+ */
+export function getSnapshotMarginUsedUsd(snapshot: WalletSnapshotRecord | null): number {
+  if (!snapshot || !Array.isArray(snapshot.positions) || snapshot.positions.length === 0) {
+    return 0;
+  }
+  let total = 0;
+  for (const pos of snapshot.positions) {
+    if (Number.isFinite(pos.marginUsedUsd) && pos.marginUsedUsd > 0) {
+      total += pos.marginUsedUsd;
+    }
+  }
+  return total;
 }
 
 /**
@@ -548,9 +682,48 @@ function hasNonStableSpot(snapshot: WalletSnapshotRecord | null): boolean {
 }
 
 /**
- * Searches, filters (`All`, `Pinned`, `Perp Active`, `Spot` + optional tag),
- * and sorts (`accountValue`, `uPnl`, `lastActive`, `addedAt`) watchlist rows.
+ * Searches, filters (`All`, `Pinned`, `Perp Active`, `Spot`, minimum USD equity, PnL profit/loss + optional tag),
+ * and sorts (`accountValue`, `uPnl` under `pnlBasis`, `marginUsed`, `lastActive`, `addedAt`) watchlist rows.
+ *
+ * Guarantees:
+ * - Card display (`row.pnlValueUsd`), Profit/Loss filtering, and numeric sorting use the EXACT same `number | null` value.
+ * - Positive, zero, and negative numbers sort accurately (`+$5M` -> `+$100K` -> `$0` -> `-$200K` -> `-$2M` for `desc`).
+ * - Unloaded / non-finite metrics (`null` / `undefined` / `NaN`) ALWAYS sink to the bottom of their group.
+ * - When `pinFirst` is true, Pinned wallets stay grouped on top and are sorted internally by the exact same metric,
+ *   followed by Non-Pinned wallets sorted by the same metric.
  */
+const MM_TAG_SET = new Set(['mm', 'market maker', 'market-maker', 'marketmaker']);
+
+function hasMarketMakerTag(wallet: Pick<WatchlistWalletRecord, 'tags'>): boolean {
+  return wallet.tags.some((t) => MM_TAG_SET.has(t.trim().toLowerCase()));
+}
+
+function snapshotMatchesCoinQuery(
+  snapshot: WalletSnapshotRecord | null,
+  queryLower: string,
+): boolean {
+  if (!snapshot || !queryLower) return false;
+  for (const pos of snapshot.positions) {
+    if (
+      pos.ticker.toLowerCase().includes(queryLower) ||
+      pos.coin.toLowerCase().includes(queryLower) ||
+      (pos.hip3Badge?.toLowerCase().includes(queryLower) ?? false)
+    ) {
+      return true;
+    }
+  }
+  for (const bal of snapshot.spotBalances) {
+    if (
+      !bal.isStablecoin &&
+      bal.total > 1e-8 &&
+      bal.symbol.toLowerCase().includes(queryLower)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function filterAndSortWatchlist(
   wallets: readonly WatchlistWalletRecord[],
   snapshotsByAddress: ReadonlyMap<string, WalletSnapshotRecord> | Readonly<Record<string, WalletSnapshotRecord>>,
@@ -558,37 +731,99 @@ export function filterAndSortWatchlist(
 ): WatchlistRowWithSnapshot[] {
   const query = (options.query ?? '').trim().toLowerCase();
   const filter = options.filter ?? 'ALL';
+  const pinnedOnly = options.pinnedOnly ?? false;
+  const excludeMarketMakers = options.excludeMarketMakers ?? false;
+  const matchPositionCoins = options.matchPositionCoins ?? true;
+  const minEquityUsd =
+    typeof options.minEquityUsd === 'number' && Number.isFinite(options.minEquityUsd) && options.minEquityUsd > 0
+      ? options.minEquityUsd
+      : 0;
+  const pnlFilter = options.pnlFilter ?? 'ALL';
+  const pnlBasis: WatchlistPnlBasis = options.pnlBasis ?? 'activeUPnl';
+  const portfoliosByAddress = options.portfoliosByAddress;
   const tagFilter = options.tag ? options.tag.trim().toLowerCase() : null;
   const sortBy = options.sortBy ?? 'accountValue';
   const sortDirection = options.sortDirection ?? 'desc';
   const pinFirst = options.pinFirst ?? false;
 
   const getSnap = (address: string): WalletSnapshotRecord | null => {
-    const key = address.toLowerCase();
+    const key = address.trim().toLowerCase();
     if (snapshotsByAddress instanceof Map) {
       return snapshotsByAddress.get(key) ?? null;
     }
     return (snapshotsByAddress as Readonly<Record<string, WalletSnapshotRecord>>)[key] ?? null;
   };
 
-  const rows: WatchlistRowWithSnapshot[] = wallets.map((wallet) => ({
-    wallet,
-    snapshot: getSnap(wallet.address),
-  }));
+  const getPortfolioRecord = (
+    address: string,
+  ): Pick<PortfolioCacheRecord, 'portfolio'> | null => {
+    if (!portfoliosByAddress) return null;
+    const key = address.trim().toLowerCase();
+    if (portfoliosByAddress instanceof Map) {
+      return portfoliosByAddress.get(key) ?? null;
+    }
+    return (
+      (portfoliosByAddress as Readonly<Record<string, Pick<PortfolioCacheRecord, 'portfolio'>>>)[
+        key
+      ] ?? null
+    );
+  };
 
-  const filtered = rows.filter(({ wallet, snapshot }) => {
+  const rows: WatchlistRowWithSnapshot[] = wallets.map((wallet) => {
+    const snapshot = getSnap(wallet.address);
+    const portfolioRecord = getPortfolioRecord(wallet.address);
+    const pnlValueUsd = getWalletPnlValue({
+      snapshot,
+      portfolioRecord,
+      pnlBasis,
+    });
+    return {
+      wallet,
+      snapshot,
+      pnlValueUsd,
+      pnlBasis,
+    };
+  });
+
+  const filtered = rows.filter(({ wallet, snapshot, pnlValueUsd }) => {
+    if (excludeMarketMakers && hasMarketMakerTag(wallet)) {
+      return false;
+    }
+
+    if (pinnedOnly && !wallet.pinned) {
+      return false;
+    }
+
     if (query) {
       const matchesLabel = wallet.label.toLowerCase().includes(query);
       const matchesAddress = wallet.address.toLowerCase().includes(query);
       const matchesNote = wallet.note.toLowerCase().includes(query);
       const matchesTag = wallet.tags.some((t) => t.toLowerCase().includes(query));
-      if (!matchesLabel && !matchesAddress && !matchesNote && !matchesTag) {
+      const matchesCoin = matchPositionCoins && snapshotMatchesCoinQuery(snapshot, query);
+      if (!matchesLabel && !matchesAddress && !matchesNote && !matchesTag && !matchesCoin) {
         return false;
       }
     }
 
     if (tagFilter) {
       if (!wallet.tags.some((t) => t.toLowerCase() === tagFilter)) {
+        return false;
+      }
+    }
+
+    if (minEquityUsd > 0) {
+      const eq = snapshot ? toFiniteNumberOrNull(snapshot.accountValueUsd) : null;
+      if (eq === null || eq < minEquityUsd) {
+        return false;
+      }
+    }
+
+    if (pnlFilter === 'PROFIT') {
+      if (pnlValueUsd === null || pnlValueUsd <= 1e-6) {
+        return false;
+      }
+    } else if (pnlFilter === 'LOSS') {
+      if (pnlValueUsd === null || pnlValueUsd >= -1e-6) {
         return false;
       }
     }
@@ -612,13 +847,15 @@ export function filterAndSortWatchlist(
   const getMetric = (row: WatchlistRowWithSnapshot): number | null => {
     switch (sortBy) {
       case 'accountValue':
-        return row.snapshot ? row.snapshot.accountValueUsd : null;
+        return row.snapshot ? toFiniteNumberOrNull(row.snapshot.accountValueUsd) : null;
       case 'uPnl':
-        return row.snapshot ? row.snapshot.perpUPnlUsd : null;
+        return row.pnlValueUsd;
+      case 'marginUsed':
+        return row.snapshot ? toFiniteNumberOrNull(getSnapshotMarginUsedUsd(row.snapshot)) : null;
       case 'lastActive':
-        return row.snapshot?.lastActiveTime ?? null;
+        return toFiniteNumberOrNull(row.snapshot?.lastActiveTime);
       case 'addedAt':
-        return row.wallet.addedAt;
+        return toFiniteNumberOrNull(row.wallet.addedAt);
     }
   };
 
@@ -630,7 +867,7 @@ export function filterAndSortWatchlist(
     const valA = getMetric(a);
     const valB = getMetric(b);
 
-    // Keep wallets without loaded metric at the bottom regardless of asc/desc
+    // Keep wallets without loaded/finite metric at the bottom of their group regardless of asc/desc
     if (valA === null && valB === null) {
       return a.wallet.sortOrder - b.wallet.sortOrder;
     }
@@ -638,7 +875,7 @@ export function filterAndSortWatchlist(
     if (valB === null) return -1;
 
     if (valA !== valB) {
-      return (valA - valB) * dirMultiplier;
+      return valA < valB ? -1 * dirMultiplier : 1 * dirMultiplier;
     }
 
     return a.wallet.sortOrder - b.wallet.sortOrder;

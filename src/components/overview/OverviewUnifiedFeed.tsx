@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftRight, ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import {
   DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
   DEFAULT_OVERVIEW_FEED_PAGE_SIZE,
@@ -11,6 +12,7 @@ import {
 import {
   trackerDb,
   type TrackerDatabase,
+  type WalletSnapshotRecord,
   type WatchlistWalletRecord,
 } from '../../db/trackerDb';
 import { formatCompactUsd, formatPrice, formatUsd, shortenAddress } from '../../utils/format';
@@ -22,14 +24,19 @@ import {
   SkeletonBlock,
   type SegmentedOption,
 } from '../ui/Primitives';
+import { parseFlexibleUsdInput } from '../wallet/WatchlistFilterControls';
 
 interface OverviewUnifiedFeedProps {
   wallets: readonly WatchlistWalletRecord[];
+  snapshots?: readonly WalletSnapshotRecord[];
   spotLookup: SpotMetaLookup | null;
   refreshSignal: number;
   excludeMarketMakers: boolean;
-  onToggleExcludeMarketMakers: () => void;
+  onToggleExcludeMarketMakers?: () => void;
   hideBalances: boolean;
+  whaleThresholdUsd?: number;
+  defaultMinNotionalUsd?: number;
+  onMonitorAddress?: (address: string) => void;
   onSelectActivity: (item: UnifiedActivityItem) => void;
   db?: TrackerDatabase;
 }
@@ -41,13 +48,20 @@ const TYPE_OPTIONS: readonly SegmentedOption<UnifiedActivityFilterType>[] = [
   { value: 'TRANSFER', label: 'Transfer' },
 ];
 
-type MinPresetKey = '10000' | '1000' | '0' | 'custom';
-
-const MIN_PRESET_OPTIONS: readonly SegmentedOption<'10000' | '1000' | '0'>[] = [
-  { value: '10000', label: '≥ $10K' },
-  { value: '1000', label: '≥ $1K' },
-  { value: '0', label: '$0' },
+const WHALE_FEED_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 500_000, label: '≥ $500K' },
+  { value: 100_000, label: '≥ $100K' },
+  { value: 50_000, label: '≥ $50K' },
+  { value: 10_000, label: '≥ $10K' },
+  { value: 0, label: '$0' },
 ];
+
+function formatEditableMinUsd(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  if (value >= 1_000_000 && value % 1_000_000 === 0) return `${value / 1_000_000}m`;
+  if (value >= 1_000 && value % 1_000 === 0) return `${value / 1_000}k`;
+  return String(Math.round(value));
+}
 
 function getActivityBadgeClass(item: UnifiedActivityItem): string {
   if (item.kind === 'TRANSFER') {
@@ -86,30 +100,68 @@ const lastFeedByDb = new WeakMap<
 >();
 
 /**
- * Embedded borderless Unified Activity Feed Today (WIB) for Row 3 Tab 1.
- * Loads on-demand via bounded reverse-time Dexie cursor (ZERO `allMids` subscription).
+ * Unified Activity Feed Today (WIB):
+ * - Full-day Dexie cache search (`F11`) — searches ALL cached events today, not just 50 rows
+ * - Mega-whale nominal presets (`≥ $500K / $100K / $50K / $10K / $0`) + flexible `100k`/`1m` input (`F10`)
+ * - Critical signal chips (`⇄ Hanya Flip`, `Whale ≥ $10M`) + inline Transfer `+ Pantau` / `Arkham` (`B5`)
+ * - Streamlined 2-row toolbar with duplicate MM button removed (`T11`)
  */
 export function OverviewUnifiedFeed({
   wallets,
+  snapshots,
   spotLookup,
   refreshSignal,
   excludeMarketMakers,
-  onToggleExcludeMarketMakers,
   hideBalances,
+  whaleThresholdUsd = 10_000_000,
+  defaultMinNotionalUsd = DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
+  onMonitorAddress,
   onSelectActivity,
   db = trackerDb,
 }: OverviewUnifiedFeedProps) {
   const [typeFilter, setTypeFilter] = useState<UnifiedActivityFilterType>('ALL');
-  const [minNotionalUsd, setMinNotionalUsd] = useState<number>(
-    DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
-  );
-  const [customMinInput, setCustomMinInput] = useState<string>(
-    String(DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD),
+  const [minNotionalUsd, setMinNotionalUsd] = useState<number>(defaultMinNotionalUsd);
+  const [customMinInput, setCustomMinInput] = useState<string>(() =>
+    formatEditableMinUsd(defaultMinNotionalUsd),
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [flipsOnly, setFlipsOnly] = useState(false);
+  const [whaleOnly, setWhaleOnly] = useState(false);
   const [page, setPage] = useState<number>(1);
+  const isEditingMinRef = useRef(false);
 
-  const cacheKey = `${typeFilter}:${minNotionalUsd}:${excludeMarketMakers}:${page}:${wallets.length}`;
+  useEffect(() => {
+    setMinNotionalUsd(defaultMinNotionalUsd);
+    if (!isEditingMinRef.current) {
+      setCustomMinInput(formatEditableMinUsd(defaultMinNotionalUsd));
+    }
+  }, [defaultMinNotionalUsd]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim());
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const scopedWallets = useMemo(() => {
+    if (!whaleOnly || !snapshots || snapshots.length === 0) return wallets;
+    const snapMap = new Map<string, WalletSnapshotRecord>();
+    for (const s of snapshots) {
+      snapMap.set(s.address.trim().toLowerCase(), s);
+    }
+    return wallets.filter((w) => {
+      const snap = snapMap.get(w.address.trim().toLowerCase());
+      return Boolean(
+        snap &&
+          Number.isFinite(snap.accountValueUsd) &&
+          snap.accountValueUsd >= whaleThresholdUsd,
+      );
+    });
+  }, [wallets, snapshots, whaleOnly, whaleThresholdUsd]);
+
+  const cacheKey = `${typeFilter}:${minNotionalUsd}:${excludeMarketMakers}:${flipsOnly}:${whaleOnly}:${debouncedQuery.toLowerCase()}:${page}:${scopedWallets.length}`;
   const cachedEntry = lastFeedByDb.get(db);
   const initialCached = cachedEntry?.key === cacheKey ? cachedEntry.result : null;
 
@@ -122,7 +174,7 @@ export function OverviewUnifiedFeed({
         hasMore: false,
         page: 1,
         pageSize: DEFAULT_OVERVIEW_FEED_PAGE_SIZE,
-        minNotionalUsd: DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
+        minNotionalUsd: defaultMinNotionalUsd,
         typeFilter: 'ALL',
         excludeMarketMakers,
         excludedMarketMakerCount: 0,
@@ -131,23 +183,25 @@ export function OverviewUnifiedFeed({
 
   useEffect(() => {
     setPage(1);
-  }, [typeFilter, minNotionalUsd, excludeMarketMakers]);
+  }, [typeFilter, minNotionalUsd, excludeMarketMakers, flipsOnly, whaleOnly, debouncedQuery]);
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
 
-    const currentKey = `${typeFilter}:${minNotionalUsd}:${excludeMarketMakers}:${page}:${wallets.length}`;
+    const currentKey = `${typeFilter}:${minNotionalUsd}:${excludeMarketMakers}:${flipsOnly}:${whaleOnly}:${debouncedQuery.toLowerCase()}:${page}:${scopedWallets.length}`;
     if (lastFeedByDb.get(db)?.key !== currentKey) {
       setIsLoading(true);
     }
 
     void loadUnifiedActivityFeedFromDb(db, {
-      wallets,
+      wallets: scopedWallets,
       spotLookup,
       typeFilter,
       minNotionalUsd,
       excludeMarketMakers,
+      flipsOnly,
+      searchQuery: debouncedQuery,
       page,
       pageSize: DEFAULT_OVERVIEW_FEED_PAGE_SIZE,
       signal: controller.signal,
@@ -168,69 +222,56 @@ export function OverviewUnifiedFeed({
       cancelled = true;
       controller.abort();
     };
-  }, [db, wallets, spotLookup, typeFilter, minNotionalUsd, excludeMarketMakers, page, refreshSignal]);
+  }, [
+    db,
+    scopedWallets,
+    spotLookup,
+    typeFilter,
+    minNotionalUsd,
+    excludeMarketMakers,
+    flipsOnly,
+    whaleOnly,
+    debouncedQuery,
+    page,
+    refreshSignal,
+  ]);
 
-  const visibleItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return feed.items;
-    return feed.items.filter((item) => {
-      if (
-        item.walletLabel.toLowerCase().includes(q) ||
-        item.walletAddress.toLowerCase().includes(q) ||
-        item.badge.toLowerCase().includes(q)
-      ) {
-        return true;
-      }
-      if (item.kind === 'TRANSFER') {
-        return (
-          item.token.toLowerCase().includes(q) ||
-          (item.counterparty?.toLowerCase().includes(q) ?? false)
-        );
-      }
-      return (
-        item.displayName.toLowerCase().includes(q) ||
-        (item.hip3Badge?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [feed.items, searchQuery]);
-
-  const activePresetKey: MinPresetKey =
-    minNotionalUsd === 10_000
-      ? '10000'
-      : minNotionalUsd === 1_000
-        ? '1000'
-        : minNotionalUsd === 0
-          ? '0'
-          : 'custom';
-
-  const handleSelectPresetKey = (key: '10000' | '1000' | '0') => {
-    const val = Number(key);
+  const handleSelectPreset = (val: number) => {
+    isEditingMinRef.current = false;
     setMinNotionalUsd(val);
-    setCustomMinInput(String(val));
+    setCustomMinInput(formatEditableMinUsd(val));
   };
 
   const handleCustomMinChange = (raw: string) => {
     setCustomMinInput(raw);
-    const cleaned = raw.replace(/[^0-9.]/g, '');
-    if (cleaned === '') {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === '0') {
       setMinNotionalUsd(0);
       return;
     }
-    const parsed = Number(cleaned);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      setMinNotionalUsd(parsed);
-    }
+    const parsed = parseFlexibleUsdInput(trimmed);
+    setMinNotionalUsd(parsed);
   };
+
+  const whaleLabel = formatCompactUsd(whaleThresholdUsd);
+  const canFilterWhale = Boolean(snapshots && snapshots.length > 0);
+  const visibleItems = feed.items;
 
   return (
     <div aria-label="Feed Aktivitas Terpadu Hari Ini (WIB)">
-      {/* Inline Filter Toolbar */}
-      <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.06]">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto">
+      {/* Streamlined 2-Row Toolbar (zero duplicate MM switch; mobile ~390px compact!) */}
+      <div className="px-4 sm:px-5 py-3 space-y-2.5 border-b border-white/[0.06]">
+        {/* Row 1: Market Type + Full-Day Search + Count */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <SegmentedControl
             options={TYPE_OPTIONS}
             value={typeFilter}
-            onChange={setTypeFilter}
+            onChange={(next) => {
+              setTypeFilter(next);
+              if (next === 'TRANSFER' || next === 'SPOT') {
+                setFlipsOnly(false);
+              }
+            }}
             ariaLabel="Filter tipe aktivitas"
             mode="tabs"
             size="xs"
@@ -240,63 +281,101 @@ export function OverviewUnifiedFeed({
           <SearchInput
             value={searchQuery}
             onValueChange={setSearchQuery}
-            placeholder="Filter koin, wallet..."
-            aria-label="Filter aktivitas harian"
+            placeholder="Cari koin, wallet, 0x… (semua hari ini)"
+            aria-label="Cari seluruh aktivitas harian"
             size="xs"
-            containerClassName="w-full sm:w-[190px]"
+            containerClassName="w-full sm:flex-1 sm:max-w-[260px]"
           />
 
-          <span className="hidden xl:inline text-[11px] text-text-muted num-mono">
+          <span className="hidden lg:inline ml-auto text-[11px] text-text-muted num-mono shrink-0">
             {feed.totalMatchingCount} peristiwa WIB
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          <SegmentedControl
-            options={MIN_PRESET_OPTIONS}
-            value={activePresetKey === 'custom' ? ('custom' as '10000') : activePresetKey}
-            onChange={handleSelectPresetKey}
-            ariaLabel="Preset nominal minimum"
-            size="xs"
-            accentActive
-          />
+        {/* Row 2: Scrollable Single-Line Whale Presets + Flexible Min $ + Critical Signal Chips (`F10`, `B5`) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {WHALE_FEED_PRESETS.map((preset) => {
+            const active = minNotionalUsd === preset.value;
+            return (
+              <button
+                key={preset.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleSelectPreset(preset.value)}
+                className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] num-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
+                    : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
 
-          <label className="inline-flex items-center gap-1 h-[34px] sm:h-[26px] px-2.5 sm:px-2 rounded-[6px] bg-surface-input border border-border-default focus-within:border-accent-brand-border text-[11.5px] sm:text-[10.5px] text-text-muted transition-colors">
+          <label className="inline-flex items-center gap-1 h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full bg-surface-input border border-border-default focus-within:border-accent-brand-border text-[11.5px] sm:text-[11px] text-text-muted transition-colors shrink-0">
             <span>Min $</span>
             <input
               type="text"
-              inputMode="numeric"
-              aria-label="Nominal minimum USD"
+              inputMode="text"
+              aria-label="Nominal minimum USD (mendukung 100k, 1m)"
               value={customMinInput}
+              onFocus={() => {
+                isEditingMinRef.current = true;
+              }}
+              onBlur={() => {
+                isEditingMinRef.current = false;
+                setCustomMinInput(formatEditableMinUsd(minNotionalUsd));
+              }}
               onChange={(e) => handleCustomMinChange(e.target.value)}
-              className="w-[68px] sm:w-[52px] bg-transparent text-[16px] sm:text-[10.5px] text-text-primary num-mono focus:outline-none"
+              placeholder="100k"
+              className="w-[54px] bg-transparent text-[16px] sm:text-[11px] text-text-primary num-mono focus:outline-none"
             />
           </label>
 
+          <span className="h-4 w-px bg-white/[0.08] mx-0.5 shrink-0" aria-hidden="true" />
+
+          {/* Critical Signal Chip 1: Only Flips (`B5`) */}
           <button
             type="button"
-            role="switch"
-            aria-checked={excludeMarketMakers}
-            onClick={onToggleExcludeMarketMakers}
-            className={`h-[34px] sm:h-[26px] px-2.5 sm:px-2 rounded-[6px] border inline-flex items-center gap-1.5 text-[11.5px] sm:text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              excludeMarketMakers
-                ? 'bg-surface-elevated border-accent-brand-border text-text-primary'
+            aria-pressed={flipsOnly}
+            onClick={() => {
+              const next = !flipsOnly;
+              setFlipsOnly(next);
+              if (next && (typeFilter === 'SPOT' || typeFilter === 'TRANSFER')) {
+                setTypeFilter('PERP');
+              }
+            }}
+            className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              flipsOnly
+                ? 'bg-[rgba(167,139,250,0.18)] border-perp-flip/40 text-perp-flip font-semibold'
                 : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
             }`}
           >
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full ${
-                excludeMarketMakers ? 'bg-accent-brand' : 'bg-text-dim'
-              }`}
-            />
-            <span>Kecualikan MM</span>
+            <ArrowLeftRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>Hanya Flip</span>
           </button>
+
+          {/* Critical Signal Chip 2: Mega Whale Scope (`B5`) */}
+          {canFilterWhale ? (
+            <button
+              type="button"
+              aria-pressed={whaleOnly}
+              onClick={() => setWhaleOnly((prev) => !prev)}
+              className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                whaleOnly
+                  ? 'bg-accent-brand-dim border-accent-brand-border text-accent-blue font-semibold'
+                  : 'bg-surface-input border-border-default text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <span>Whale ≥ {whaleLabel}</span>
+            </button>
+          ) : null}
         </div>
       </div>
 
       {/* Table / Stacked Mobile Body */}
-      {isLoading && feed.items.length === 0 ? (
+      {isLoading && visibleItems.length === 0 ? (
         <div className="p-4 sm:p-5 space-y-2.5" aria-busy="true">
           {[1, 2, 3, 4].map((row) => (
             <SkeletonBlock key={row} className="h-[46px] w-full rounded-[6px]" />
@@ -305,17 +384,19 @@ export function OverviewUnifiedFeed({
       ) : visibleItems.length === 0 ? (
         <div className="px-5 py-12 text-center space-y-1.5">
           <p className="text-[13px] font-medium text-text-body">
-            {searchQuery.trim()
-              ? `Tidak ada aktivitas cocok dengan "${searchQuery.trim()}"`
-              : minNotionalUsd > 0
-                ? `Tidak ada aktivitas di atas $${minNotionalUsd.toLocaleString('en-US')} sejak 00:00 WIB`
-                : 'Belum ada aktivitas hari ini (WIB) di cache lokal'}
+            {debouncedQuery
+              ? `Tidak ada aktivitas hari ini cocok dengan "${debouncedQuery}"`
+              : flipsOnly
+                ? 'Belum ada sinyal Flip posisi (Long ↔ Short) yang cocok hari ini'
+                : minNotionalUsd > 0
+                  ? `Tidak ada aktivitas di atas $${minNotionalUsd.toLocaleString('en-US')} sejak 00:00 WIB`
+                  : 'Belum ada aktivitas hari ini (WIB) di cache lokal'}
           </p>
           <p className="text-[11.5px] text-text-muted">
-            {searchQuery.trim()
-              ? 'Hapus kata kunci untuk melihat seluruh daftar peristiwa.'
+            {debouncedQuery || flipsOnly || whaleOnly
+              ? 'Coba longgarkan kata kunci, matikan chip Flip/Whale, atau turunkan batas nominal minimum.'
               : minNotionalUsd > 0
-                ? 'Turunkan filter ke ≥ $1K atau $0 untuk melihat transaksi lebih kecil.'
+                ? 'Pilih batas lebih rendah (≥ $10K atau $0) untuk melihat transaksi lebih kecil.'
                 : 'Sapuan latar belakang sedang mengisi transaksi & transfer terbaru secara bertahap.'}
           </p>
         </div>
@@ -323,14 +404,15 @@ export function OverviewUnifiedFeed({
         <>
           {/* Desktop Table (md+) */}
           <div className="hidden md:block overflow-x-auto">
-            <table className="w-full min-w-[680px] border-collapse">
+            <table className="w-full min-w-[700px] border-collapse">
               <thead>
                 <tr className="h-[36px] bg-surface-plot/70 border-b border-white/[0.06] text-[10.5px] font-medium text-text-muted">
                   <th className="pl-5 pr-3 text-left">Jam WIB</th>
                   <th className="px-3 text-left">Wallet</th>
                   <th className="px-3 text-left">Aksi &amp; Aset</th>
                   <th className="px-3 text-right">Nilai USD</th>
-                  <th className="pl-3 pr-5 text-right">Detail / PnL</th>
+                  <th className="pl-3 pr-2 text-right">Detail / PnL</th>
+                  <th className="w-[28px] pr-3" aria-label="Buka detail" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05]">
@@ -347,7 +429,7 @@ export function OverviewUnifiedFeed({
                           onSelectActivity(item);
                         }
                       }}
-                      className="h-[52px] hover:bg-white/[0.025] focus:bg-white/[0.04] transition-colors cursor-pointer"
+                      className="group h-[56px] hover:bg-white/[0.025] focus:bg-white/[0.04] transition-colors cursor-pointer"
                     >
                       <td className="pl-5 pr-3 align-middle text-[11.5px] text-text-muted num-mono whitespace-nowrap">
                         {formatWibTime(item.time).replace(' WIB', '')}
@@ -364,24 +446,57 @@ export function OverviewUnifiedFeed({
 
                       <td className="px-3 align-middle">
                         {item.kind === 'TRANSFER' ? (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.04em] ${badgeClass}`}
-                            >
-                              {item.badge}
-                            </span>
-                            <span className="text-[12.5px] font-semibold text-text-primary">
-                              {item.token}
-                            </span>
-                            {item.counterparty ? (
-                              <span className="text-[11px] text-text-muted num-mono">
-                                · {item.direction === 'OUT' ? 'Ke' : 'Dari'}{' '}
-                                {shortenAddress(item.counterparty)}
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.04em] ${badgeClass}`}
+                              >
+                                {item.badge}
                               </span>
-                            ) : item.deltaType === 'withdraw' ? (
-                              <span className="text-[11px] text-text-muted">
-                                · Tujuan L1 tidak tersedia
+                              <span className="text-[12.5px] font-semibold text-text-primary">
+                                {item.token}
                               </span>
+                              {item.counterparty ? (
+                                <span className="text-[11px] text-text-muted num-mono">
+                                  · {item.direction === 'OUT' ? 'Ke' : 'Dari'}{' '}
+                                  {shortenAddress(item.counterparty)}
+                                </span>
+                              ) : item.deltaType === 'withdraw' ? (
+                                <span className="text-[11px] text-text-muted">
+                                  · Tujuan L1 tidak tersedia
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {/* Quick Transfer Actions (`B5`): 1-click Pantau / Arkham directly on Feed row */}
+                            {item.canMonitorCounterparty && item.counterparty ? (
+                              <div className="flex items-center gap-2.5 text-[10.5px]">
+                                {onMonitorAddress ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onMonitorAddress(item.counterparty!);
+                                    }}
+                                    className="inline-flex items-center gap-0.5 font-semibold text-accent-blue hover:underline cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" aria-hidden="true" />
+                                    <span>Pantau</span>
+                                  </button>
+                                ) : null}
+                                {item.counterpartyArkhamUrl ? (
+                                  <a
+                                    href={item.counterpartyArkhamUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-0.5 text-text-secondary hover:text-text-primary"
+                                  >
+                                    <span>Arkham</span>
+                                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                                  </a>
+                                ) : null}
+                              </div>
                             ) : null}
                           </div>
                         ) : (
@@ -414,7 +529,7 @@ export function OverviewUnifiedFeed({
                         </span>
                       </td>
 
-                      <td className="pl-3 pr-5 text-right align-middle num-mono">
+                      <td className="pl-3 pr-2 text-right align-middle num-mono">
                         {item.kind === 'TRANSFER' ? (
                           <span className="text-[11.5px] text-text-muted font-sans">
                             {item.isSelfTransfer
@@ -449,6 +564,13 @@ export function OverviewUnifiedFeed({
                           </div>
                         )}
                       </td>
+
+                      <td className="pr-3.5 text-right align-middle">
+                        <ChevronRight
+                          className="w-3.5 h-3.5 text-text-dim group-hover:text-text-primary inline-block transition-colors"
+                          aria-hidden="true"
+                        />
+                      </td>
                     </tr>
                   );
                 })}
@@ -460,64 +582,103 @@ export function OverviewUnifiedFeed({
           <div className="md:hidden divide-y divide-white/[0.05]">
             {visibleItems.map((item) => {
               const badgeClass = getActivityBadgeClass(item);
+              const showTransferActions =
+                item.kind === 'TRANSFER' &&
+                item.canMonitorCounterparty &&
+                Boolean(item.counterparty);
+
               return (
-                <button
+                <div
                   key={`mob:${item.id}`}
-                  type="button"
-                  onClick={() => onSelectActivity(item)}
-                  className="w-full text-left px-4 py-3.5 space-y-1.5 hover:bg-white/[0.025] active:bg-white/[0.045] transition-colors cursor-pointer"
+                  className="px-4 py-3.5 space-y-2 hover:bg-white/[0.025] transition-colors"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase ${badgeClass}`}
-                      >
-                        {item.kind !== 'TRANSFER' && item.isFlip
-                          ? `⇄ ${item.badge}`
-                          : item.badge}
-                      </span>
-                      <span className="text-[12.5px] font-semibold text-text-primary truncate">
-                        {item.kind === 'TRANSFER' ? item.token : item.displayName}
+                  <button
+                    type="button"
+                    onClick={() => onSelectActivity(item)}
+                    className="w-full text-left space-y-1.5 cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase ${badgeClass}`}
+                        >
+                          {item.kind !== 'TRANSFER' && item.isFlip
+                            ? `⇄ ${item.badge}`
+                            : item.badge}
+                        </span>
+                        <span className="text-[12.5px] font-semibold text-text-primary truncate">
+                          {item.kind === 'TRANSFER' ? item.token : item.displayName}
+                        </span>
+                      </div>
+                      <span className="text-[12.5px] font-semibold text-text-primary num-mono shrink-0">
+                        {formatUsd(item.notionalUsd, { hideBalances, decimals: 0 })}
                       </span>
                     </div>
-                    <span className="text-[12.5px] font-semibold text-text-primary num-mono shrink-0">
-                      {formatUsd(item.notionalUsd, { hideBalances, decimals: 0 })}
-                    </span>
-                  </div>
 
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-text-secondary truncate">
-                      {item.walletLabel}{' '}
-                      <span className="text-text-muted num-mono">
-                        · {formatWibTime(item.time).replace(' WIB', '')}
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-text-secondary truncate">
+                        {item.walletLabel}{' '}
+                        <span className="text-text-muted num-mono">
+                          · {formatWibTime(item.time).replace(' WIB', '')}
+                        </span>
                       </span>
-                    </span>
-                    <span className="num-mono shrink-0">
-                      {item.kind === 'TRANSFER' ? (
-                        <span className="text-text-muted font-sans">
-                          {item.isSelfTransfer
-                            ? 'Self DEX'
-                            : item.direction === 'IN'
-                              ? 'Masuk'
-                              : 'Keluar'}
-                        </span>
-                      ) : Math.abs(item.closedPnlUsd) > 1e-6 ? (
-                        <span
-                          className={`font-semibold ${
-                            item.closedPnlUsd > 0 ? 'text-perp-long' : 'text-perp-short'
-                          }`}
+                      <span className="num-mono shrink-0">
+                        {item.kind === 'TRANSFER' ? (
+                          <span className="text-text-muted font-sans">
+                            {item.isSelfTransfer
+                              ? 'Self DEX'
+                              : item.direction === 'IN'
+                                ? 'Masuk'
+                                : 'Keluar'}
+                          </span>
+                        ) : Math.abs(item.closedPnlUsd) > 1e-6 ? (
+                          <span
+                            className={`font-semibold ${
+                              item.closedPnlUsd > 0 ? 'text-perp-long' : 'text-perp-short'
+                            }`}
+                          >
+                            {formatCompactUsd(item.closedPnlUsd, {
+                              signed: true,
+                              hideBalances,
+                            })}
+                          </span>
+                        ) : (
+                          <span className="text-text-muted">@ {formatPrice(item.avgPx)}</span>
+                        )}
+                      </span>
+                    </div>
+                  </button>
+
+                  {showTransferActions && item.kind === 'TRANSFER' && item.counterparty ? (
+                    <div className="flex items-center gap-3 pt-0.5 text-[11px]">
+                      <span className="text-text-muted num-mono">
+                        {item.direction === 'OUT' ? 'Ke' : 'Dari'}{' '}
+                        {shortenAddress(item.counterparty, 6, 4)}
+                      </span>
+                      {onMonitorAddress ? (
+                        <button
+                          type="button"
+                          onClick={() => onMonitorAddress(item.counterparty!)}
+                          className="inline-flex items-center gap-1 font-semibold text-accent-blue hover:underline cursor-pointer"
                         >
-                          {formatCompactUsd(item.closedPnlUsd, {
-                            signed: true,
-                            hideBalances,
-                          })}
-                        </span>
-                      ) : (
-                        <span className="text-text-muted">@ {formatPrice(item.avgPx)}</span>
-                      )}
-                    </span>
-                  </div>
-                </button>
+                          <Plus className="w-3 h-3" aria-hidden="true" />
+                          <span>Pantau</span>
+                        </button>
+                      ) : null}
+                      {item.counterpartyArkhamUrl ? (
+                        <a
+                          href={item.counterpartyArkhamUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-text-secondary hover:text-text-primary"
+                        >
+                          <span>Arkham</span>
+                          <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                        </a>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
               );
             })}
           </div>

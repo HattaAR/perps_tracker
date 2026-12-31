@@ -44,7 +44,8 @@ export function PassiveModeBanner({ onTakeOver }: PassiveModeBannerProps) {
 }
 
 /**
- * Unified Bento Loading Skeleton matching the 3-row Left Column geometry.
+ * Unified Bento Loading Skeleton matching the redesigned Detail Wallet geometry:
+ * Identity + Hero Equity -> 2×2 / 4-Col Operational KPIs -> Allocation + PnL Chart -> Detail Table
  */
 export function WalletLoadingSkeleton() {
   return (
@@ -53,25 +54,53 @@ export function WalletLoadingSkeleton() {
       aria-busy="true"
       aria-label="Memuat data wallet"
     >
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08]">
-        {[1, 2, 3, 4].map((idx) => (
-          <div key={idx} className="h-[116px] p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <div className="h-3 w-24 rounded-[4px] skeleton-shimmer" />
-              <div className="h-3 w-12 rounded-[4px] skeleton-shimmer" />
+      {/* Identity + Hero Equity Skeleton */}
+      <div className="p-4 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="h-7 w-36 rounded-[6px] skeleton-shimmer" />
+          <div className="flex items-center gap-1.5">
+            <div className="h-7 w-20 rounded-[6px] skeleton-shimmer" />
+            <div className="h-7 w-7 rounded-[6px] skeleton-shimmer" />
+          </div>
+        </div>
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-[10px] skeleton-shimmer shrink-0" />
+            <div className="space-y-2">
+              <div className="h-6 w-44 rounded-[5px] skeleton-shimmer" />
+              <div className="h-4 w-36 rounded-[4px] skeleton-shimmer" />
             </div>
-            <div className="h-7 w-36 rounded-[5px] skeleton-shimmer" />
-            <div className="h-3 w-28 rounded-[4px] skeleton-shimmer" />
+          </div>
+          <div className="space-y-2 md:text-right">
+            <div className="h-3 w-20 rounded-[4px] skeleton-shimmer md:ml-auto" />
+            <div className="h-8 w-44 rounded-[5px] skeleton-shimmer" />
+          </div>
+        </div>
+      </div>
+
+      {/* 2×2 / 4-Col Metrics Skeleton */}
+      <div className="grid grid-cols-2 xl:grid-cols-4">
+        {[1, 2, 3, 4].map((idx) => (
+          <div
+            key={idx}
+            className="h-[108px] p-4 sm:p-5 flex flex-col justify-between border-r border-b xl:border-b-0 border-white/[0.08]"
+          >
+            <div className="flex items-center justify-between">
+              <div className="h-3 w-20 rounded-[4px] skeleton-shimmer" />
+              <div className="h-3 w-10 rounded-[4px] skeleton-shimmer" />
+            </div>
+            <div className="h-6 w-28 rounded-[5px] skeleton-shimmer" />
+            <div className="h-3 w-24 rounded-[4px] skeleton-shimmer" />
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,35fr)_minmax(0,65fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.08]">
+      {/* Allocation + Chart Skeleton */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,32fr)_minmax(0,68fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.08]">
         <div className="p-5 space-y-4">
-          <div className="h-5 w-40 rounded-[4px] skeleton-shimmer" />
-          <div className="h-3.5 w-32 rounded-[4px] skeleton-shimmer" />
-          <div className="h-6 w-full rounded-[4px] skeleton-shimmer" />
-          <div className="space-y-2.5 pt-2">
+          <div className="h-4 w-28 rounded-[4px] skeleton-shimmer" />
+          <div className="h-5 w-full rounded-[5px] skeleton-shimmer" />
+          <div className="space-y-3 pt-1">
             <div className="h-4 w-full rounded-[4px] skeleton-shimmer" />
             <div className="h-4 w-5/6 rounded-[4px] skeleton-shimmer" />
             <div className="h-4 w-4/6 rounded-[4px] skeleton-shimmer" />
@@ -81,7 +110,7 @@ export function WalletLoadingSkeleton() {
           <div className="flex items-center justify-between">
             <div className="space-y-2">
               <div className="h-3.5 w-32 rounded-[4px] skeleton-shimmer" />
-              <div className="h-7 w-44 rounded-[5px] skeleton-shimmer" />
+              <div className="h-7 w-40 rounded-[5px] skeleton-shimmer" />
             </div>
             <div className="flex gap-1.5">
               {[1, 2, 3, 4].map((k) => (
@@ -89,10 +118,11 @@ export function WalletLoadingSkeleton() {
               ))}
             </div>
           </div>
-          <div className="h-[200px] rounded-[6px] skeleton-shimmer opacity-60" />
+          <div className="h-[196px] rounded-[6px] skeleton-shimmer opacity-60" />
         </div>
       </div>
 
+      {/* Table Skeleton */}
       <div>
         <div className="h-[48px] px-5 border-b border-white/[0.08] flex items-center gap-6">
           <div className="h-3.5 w-24 rounded-[4px] skeleton-shimmer" />

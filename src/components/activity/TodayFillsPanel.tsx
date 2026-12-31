@@ -16,7 +16,7 @@ import {
   formatUsd,
 } from '../../utils/format';
 import { formatWibTime } from '../../utils/timeWib';
-import { SegmentedControl, type SegmentedOption } from '../ui/Primitives';
+import { SearchInput, SegmentedControl, type SegmentedOption } from '../ui/Primitives';
 
 type FillFilterTab = 'ALL' | 'PERP' | 'SPOT';
 
@@ -34,6 +34,14 @@ const MARKET_OPTIONS: readonly SegmentedOption<FillFilterTab>[] = [
   { value: 'ALL', label: 'Semua' },
   { value: 'PERP', label: 'Perp' },
   { value: 'SPOT', label: 'Spot' },
+];
+
+const FILL_MIN_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: '$0' },
+  { value: 1_000, label: '$1K' },
+  { value: 10_000, label: '$10K' },
+  { value: 50_000, label: '$50K' },
+  { value: 100_000, label: '$100K' },
 ];
 
 function getActionBadgeSpec(group: GroupedOidFill): { label: string; className: string } {
@@ -92,17 +100,27 @@ export function TodayFillsPanel({
 }: TodayFillsPanelProps) {
   const [marketFilter, setMarketFilter] = useState<FillFilterTab>('ALL');
   const [minNotionalUsd, setMinNotionalUsd] = useState<number>(DEFAULT_MIN_NOTIONAL_USD);
+  const [coinQuery, setCoinQuery] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
 
   const groupedFills = useMemo(() => {
     if (!spotLookup) return [];
     const mappedFilter: 'ALL' | MarketKind = marketFilter;
-    return groupFillsByOid(todayFills, spotLookup, allMids, {
+    const base = groupFillsByOid(todayFills, spotLookup, allMids, {
       walletAddress,
       minNotionalUsd,
       marketFilter: mappedFilter,
       startOfTodayWibMs,
     });
+    const q = coinQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (g) =>
+        g.resolved.displayName.toLowerCase().includes(q) ||
+        g.coin.toLowerCase().includes(q) ||
+        (g.resolved.dex?.toLowerCase().includes(q) ?? false) ||
+        g.displayDir.toLowerCase().includes(q),
+    );
   }, [
     todayFills,
     spotLookup,
@@ -111,6 +129,7 @@ export function TodayFillsPanel({
     minNotionalUsd,
     marketFilter,
     startOfTodayWibMs,
+    coinQuery,
   ]);
 
   const toggleExpand = (key: string) => {
@@ -121,16 +140,16 @@ export function TodayFillsPanel({
 
   return (
     <section aria-label="Transaksi Hari Ini (WIB)" className="flex flex-col min-w-0">
-      {/* Inline Sub-Header */}
-      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-[13px] font-semibold text-text-primary">Transaksi (Fills)</h3>
-          <span className="text-[11px] text-text-muted num-mono">
-            · {groupedFills.length} grup ({todayFills.length} fill)
-          </span>
-        </div>
+      {/* Inline Sub-Header with Coin Search & Whale-Friendly Min Presets (`F6`) */}
+      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-[13px] font-semibold text-text-primary">Transaksi (Fills)</h3>
+            <span className="text-[11px] text-text-muted num-mono">
+              · {groupedFills.length} grup ({todayFills.length} fill)
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2">
           <SegmentedControl
             options={MARKET_OPTIONS}
             value={marketFilter}
@@ -138,15 +157,43 @@ export function TodayFillsPanel({
             ariaLabel="Filter market transaksi"
             size="xs"
           />
+        </div>
 
-          <button
-            type="button"
-            onClick={() => setMinNotionalUsd((prev) => (prev === 1000 ? 0 : 1000))}
-            title="Beralih antara minimum $1,000 dan $0 (semua)"
-            className="h-[34px] sm:h-[26px] px-3 sm:px-2.5 rounded-[6px] bg-surface-elevated hover:bg-surface-hover border border-border-default text-[11.5px] sm:text-[10.5px] font-semibold text-text-primary transition-colors cursor-pointer num-mono"
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <SearchInput
+            value={coinQuery}
+            onValueChange={setCoinQuery}
+            placeholder="Cari koin (BTC, HYPE)…"
+            aria-label="Filter transaksi berdasarkan koin"
+            size="xs"
+            containerClassName="w-full sm:w-[190px]"
+          />
+
+          <div
+            role="group"
+            aria-label="Filter nominal minimum transaksi"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar sm:ml-auto"
           >
-            {minNotionalUsd > 0 ? `Min $${minNotionalUsd.toLocaleString('en-US')}` : 'Min $0'}
-          </button>
+            <span className="text-[10.5px] text-text-muted shrink-0 mr-0.5">Min:</span>
+            {FILL_MIN_PRESETS.map((preset) => {
+              const active = minNotionalUsd === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMinNotionalUsd(preset.value)}
+                  className={`h-[36px] sm:h-[26px] px-3 sm:px-2.5 rounded-full border text-[11.5px] sm:text-[11px] num-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-surface-elevated border-white/[0.18] text-text-primary font-semibold'
+                      : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -175,14 +222,18 @@ export function TodayFillsPanel({
       {groupedFills.length === 0 ? (
         <div className="px-5 py-12 text-center space-y-1.5">
           <p className="text-[13px] font-medium text-text-body">
-            {todayFills.length > 0 && minNotionalUsd > 0
-              ? `Tidak ada order di atas $${minNotionalUsd.toLocaleString('en-US')}`
-              : 'Belum ada transaksi sejak 00:00 WIB'}
+            {coinQuery.trim()
+              ? `Tidak ada transaksi cocok dengan "${coinQuery.trim()}"`
+              : todayFills.length > 0 && minNotionalUsd > 0
+                ? `Tidak ada order di atas $${minNotionalUsd.toLocaleString('en-US')}`
+                : 'Belum ada transaksi sejak 00:00 WIB'}
           </p>
           <p className="text-[11.5px] text-text-muted">
-            {todayFills.length > 0 && minNotionalUsd > 0
-              ? 'Klik Min $1,000 di atas untuk menampilkan semua transaksi ($0).'
-              : 'Seluruh eksekusi Perp, HIP-3, Spot, maupun Outcome hari ini tampil di sini.'}
+            {coinQuery.trim()
+              ? 'Hapus kata kunci koin atau turunkan batas nominal minimum.'
+              : todayFills.length > 0 && minNotionalUsd > 0
+                ? 'Pilih batas nominal lebih rendah ($0 atau $1K) di atas untuk melihat order lebih kecil.'
+                : 'Seluruh eksekusi Perp, HIP-3, Spot, maupun Outcome hari ini tampil di sini.'}
           </p>
         </div>
       ) : (

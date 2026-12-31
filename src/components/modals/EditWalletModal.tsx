@@ -126,7 +126,7 @@ export const EditWalletModal = memo(function EditWalletModal({
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-[640px] rounded-t-[14px] sm:rounded-[10px] bg-surface-panel border-t sm:border border-white/[0.12] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]"
+        className="w-full sm:max-w-[640px] rounded-t-[16px] sm:rounded-[14px] bg-surface-panel border-t sm:border border-white/[0.1] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh] shadow-2xl"
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-rail shrink-0" aria-hidden="true">
           <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
@@ -223,7 +223,7 @@ export const EditWalletModal = memo(function EditWalletModal({
 
             <label className="inline-flex items-center gap-2.5 py-1 cursor-pointer select-none">
               <span className="text-[12px] sm:text-[11.5px] text-text-secondary">
-                Pin (Live WS userFills)
+                Dibintangi (Live WS userFills)
               </span>
               <button
                 type="button"
@@ -256,10 +256,10 @@ export const EditWalletModal = memo(function EditWalletModal({
           >
             <span>
               Prioritas WebSocket live: maks. {MAX_WS_USER_FILLS_SUBSCRIPTIONS} user unik (1
-              wallet aktif + {MAX_PINNED_LIVE_WS} Pinned teratas).
+              wallet aktif + {MAX_PINNED_LIVE_WS} Dibintangi teratas).
             </span>
             <span className="num-mono shrink-0 font-medium">
-              {projectedPinned}/{MAX_PINNED_LIVE_WS} Pinned
+              {projectedPinned}/{MAX_PINNED_LIVE_WS} Dibintangi
             </span>
           </div>
         </div>

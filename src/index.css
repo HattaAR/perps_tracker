@@ -3,75 +3,83 @@
 :root {
   color-scheme: dark;
 
-  /* Core Matte Obsidian Surfaces (flat, crisp 1px hairlines, zero glow) */
-  --bg-canvas: #090a0c;
-  --bg-header: #0c0d10;
-  --bg-rail: #0c0e11;
-  --surface-panel: #0f1114;
-  --surface-elevated: #181b20;
-  --surface-input: #13161b;
-  --surface-hover: #1e222a;
-  --surface-active: #1a1e25;
-  --surface-plot: #0a0b0e;
-  --surface-expand-row: #13161b;
+  /* True Matte Dark Mode Surfaces (#0B0B0D -> #121215 -> #17171B) */
+  --bg-canvas: #0b0b0d;
+  --bg-header: #0b0b0d;
+  --bg-rail: #0b0b0d;
+  --surface-content: #121215;
+  --surface-frame: #141418;
+  --surface-panel: #17171b;
+  --surface-elevated: #1e1e24;
+  --surface-input: #151519;
+  --surface-hover: #222229;
+  --surface-active: #26262e;
+  --surface-plot: #121216;
+  --surface-expand-row: #18181d;
 
-  /* Crisp 1px Hairline Grid Borders */
+  /* Super-Subtle 1px Matte Hairline Borders */
   --border-subtle: rgba(255, 255, 255, 0.05);
-  --border-grid: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.09);
+  --border-grid: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.085);
   --border-strong: rgba(255, 255, 255, 0.16);
 
-  /* Ink Hierarchy (WCAG AA verified on #0F1114) */
-  --text-primary: #f3f4f6;
-  --text-body: #d4d7df;
-  --text-secondary: #989fab;
-  --text-muted: #767d8b;
-  --text-dim: #525866;
+  /* Crisp Neutral Ink Hierarchy (WCAG AA+ on #121215 & #17171B) */
+  --text-primary: #f4f4f6;
+  --text-body: #d4d4d8;
+  --text-secondary: #a1a1aa;
+  --text-muted: #767681;
+  --text-dim: #55555e;
 
-  /* Brand Accent — Coral-Orange */
-  --accent-brand: #e8633a;
-  --accent-cta: #d9552c;
-  --accent-cta-hover: #e8633a;
-  --accent-cta-active: #bf4620;
-  --accent-brand-dim: rgba(232, 99, 58, 0.14);
-  --accent-brand-border: rgba(232, 99, 58, 0.38);
-  --accent-cta-ink: #ffffff;
+  /* Primary High-Contrast Action & Calibrated Cobalt Focus Accent */
+  --accent-brand: #4b9ce2;
+  --accent-cta: #f4f4f6;
+  --accent-cta-hover: #ffffff;
+  --accent-cta-active: #e4e4e7;
+  --accent-brand-dim: rgba(75, 156, 226, 0.14);
+  --accent-brand-border: rgba(75, 156, 226, 0.38);
+  --accent-cta-ink: #0b0b0d;
 
-  /* Semantic Trading Palette (strictly hue-separated from coral-orange) */
-  --perp-long-text: #2eb872;
-  --perp-long-bg: rgba(46, 184, 114, 0.12);
+  /* Measured Semantic Palette (Blue / Purple / Green / Orange / Red) */
+  --accent-blue: #4b9ce2;
+  --accent-purple: #9b8afb;
+  --accent-orange: #e88d48;
 
-  --perp-short-text: #e55353;
-  --perp-short-bg: rgba(229, 83, 83, 0.12);
+  --perp-long-text: #34d399;
+  --perp-long-bg: rgba(52, 211, 153, 0.13);
 
-  --perp-flip-text: #c084fc;
-  --perp-flip-bg: rgba(192, 132, 252, 0.13);
+  --perp-short-text: #f87171;
+  --perp-short-bg: rgba(248, 113, 113, 0.13);
 
-  --spot-buy-text: #38bdf8;
-  --spot-buy-bg: rgba(56, 189, 248, 0.12);
+  --perp-flip-text: #a78bfa;
+  --perp-flip-bg: rgba(167, 139, 250, 0.14);
 
-  --spot-sell-text: #e5a93b;
-  --spot-sell-bg: rgba(229, 169, 59, 0.12);
+  --spot-buy-text: #4b9ce2;
+  --spot-buy-bg: rgba(75, 156, 226, 0.14);
+
+  --spot-sell-text: #e88d48;
+  --spot-sell-bg: rgba(232, 141, 72, 0.14);
 
   --outcome-text: #f472b6;
-  --outcome-bg: rgba(244, 114, 182, 0.13);
+  --outcome-bg: rgba(244, 114, 182, 0.14);
 
-  --hip3-text: #a78bfa;
-  --hip3-bg: rgba(167, 139, 250, 0.13);
+  --hip3-text: #9b8afb;
+  --hip3-bg: rgba(155, 138, 251, 0.14);
 
-  --risk-low-text: #2eb872;
-  --risk-med-text: #e5a93b;
-  --risk-high-text: #e55353;
-  --incomplete-text: #e5a93b;
+  --risk-low-text: #34d399;
+  --risk-med-text: #f59e0b;
+  --risk-high-text: #f87171;
+  --incomplete-text: #f59e0b;
 }
 
 @theme {
-  --font-sans: "Space Grotesk", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --color-canvas: var(--bg-canvas);
   --color-header: var(--bg-header);
   --color-rail: var(--bg-rail);
+  --color-surface-content: var(--surface-content);
+  --color-surface-frame: var(--surface-frame);
   --color-surface-panel: var(--surface-panel);
   --color-surface-elevated: var(--surface-elevated);
   --color-surface-input: var(--surface-input);
@@ -99,6 +107,10 @@
   --color-accent-brand-border: var(--accent-brand-border);
   --color-accent-cta-ink: var(--accent-cta-ink);
 
+  --color-accent-blue: var(--accent-blue);
+  --color-accent-purple: var(--accent-purple);
+  --color-accent-orange: var(--accent-orange);
+
   --color-perp-long: var(--perp-long-text);
   --color-perp-short: var(--perp-short-text);
   --color-perp-flip: var(--perp-flip-text);
@@ -113,24 +125,31 @@
 }
 
 @layer base {
-
   html,
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
-    caret-color: var(--accent-brand);
+    caret-color: var(--text-primary);
     max-width: 100%;
     overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
-    text-underline-offset: 3px;
+    text-underline-offset: 4px;
   }
 
   :is(button, a, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid rgba(232, 99, 58, 0.75);
+    outline: 2px solid rgba(75, 156, 226, 0.8);
     outline-offset: 2px;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
   }
 
   ::-webkit-scrollbar {
@@ -143,16 +162,16 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(161, 161, 170, 0.18);
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.22);
+    background: rgba(161, 161, 170, 0.34);
   }
 }
 
-/* Precision Terminal Numerals — IBM Plex Mono with tabular-nums + slashed-zero */
+/* Precision Terminal Numerals — Tabular alignment everywhere */
 .num-mono,
 .tabular-nums-strict {
   font-family: var(--font-mono);
@@ -169,7 +188,7 @@
   opacity: 0.45;
 }
 
-/* Hide scrollbars on horizontal swipe tab/filter strips while keeping touch scrolling smooth */
+/* Hide scrollbars on horizontal swipe strips while keeping touch scrolling smooth */
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -179,10 +198,62 @@
   display: none;
 }
 
-/* Unified Bento Frame — crisp 1px hairline border, matte obsidian fill, zero elevation shadow */
+/* True Matte Dark Mode Nested Card Architecture */
+.matte-content-shell {
+  background-color: var(--surface-content);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.matte-card-outer {
+  background-color: var(--surface-frame);
+  border: 1px solid var(--border-grid);
+  border-radius: 16px;
+}
+
+.matte-card-inner {
+  background-color: var(--surface-panel);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset;
+}
+
+/* Segmented Hatched Progress Track (matching reference margin/order bar) */
+.matte-hatched-track {
+  background-color: #212128;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.05) 0px,
+    rgba(255, 255, 255, 0.05) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+}
+
+/* Backward-compatible Bento classes harmonized with True Matte Dark Mode */
 .bento-frame {
+  background-color: var(--surface-frame);
+  border: 1px solid var(--border-grid);
+  border-radius: 16px;
+}
+
+.bento-card {
   background-color: var(--surface-panel);
   border: 1px solid var(--border-grid);
+  border-radius: 14px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset;
+}
+
+.bento-card-interactive {
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-grid);
+  border-radius: 14px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.bento-card-interactive:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+  background-color: #1b1b21;
 }
 
 /* Shimmer Skeleton */
@@ -197,10 +268,7 @@
 }
 
 .skeleton-shimmer {
-  background: linear-gradient(90deg,
-      #14171c 0%,
-      #1f242c 50%,
-      #14171c 100%);
+  background: linear-gradient(90deg, #16161b 0%, #22222a 50%, #16161b 100%);
   background-size: 200% 100%;
   animation: hl-shimmer 1.6s ease-in-out infinite;
 }
@@ -208,6 +276,9 @@
 @media (prefers-reduced-motion: reduce) {
   .skeleton-shimmer {
     animation: none;
-    background: #181b20;
+    background: #1b1b22;
+  }
+  .bento-card-interactive {
+    transition: none;
   }
 }

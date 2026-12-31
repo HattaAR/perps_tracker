@@ -1,40 +1,60 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Inbox, Plus } from 'lucide-react';
+import { Check, ChevronDown, Inbox, Layers, Plus } from 'lucide-react';
 import {
   buildSpotMetaLookup,
+  computeCoinConsensus,
   computeOverviewKpis,
+  filterAndSortWatchlist,
+  isMarketMakerWallet,
   type RealizedPnlScope,
   type WatchlistFilterMode,
+  type WatchlistPnlBasis,
+  type WatchlistPnlFilter,
   type WatchlistSortMode,
 } from './domain';
 import type { SpotMeta } from './schemas/hyperliquidApi';
 import {
+  clearDailyMarketCache,
   pruneStaleDailyData,
   trackerDb,
+  type PortfolioCacheRecord,
   type WalletSnapshotRecord,
   type WatchlistWalletRecord,
 } from './db/trackerDb';
 import {
   createSeedWatchlistRecords,
   useWatchlistStore,
+  type WatchlistSortDirection,
 } from './store/watchlistStore';
 import type { WatchlistImportMode } from './services/watchlistBackup';
-import type { SweepIntervalMode } from './services/sweepEngine';
+import {
+  WATCHLIST_PORTFOLIO_CACHE_TTL_MS,
+  type SweepIntervalMode,
+} from './services/sweepEngine';
 import { MAX_WS_USER_FILLS_SUBSCRIPTIONS } from './services/wsManager';
 import {
+  AppSidebar,
+  MobilePageBottomNav,
+  type AppPageId,
+} from './components/layout/AppSidebar';
+import {
   AppTopBar,
-  MobileBottomNav,
-  type AppActiveView,
+  type TopBarBreadcrumbItem,
+  type TopBarSearchableCoin,
   type TopNavSection,
 } from './components/layout/AppTopBar';
-import { WatchlistRightRail } from './components/layout/WatchlistRightRail';
+import { ContentHeader } from './components/layout/ContentHeader';
+import { DashboardPage } from './components/dashboard/DashboardPage';
+import { ConsensusPage } from './components/pages/ConsensusPage';
 import {
-  OverviewPage,
-  type OverviewBottomTab,
-  type OverviewNavigateTarget,
-} from './components/overview/OverviewPage';
+  ActivityRiskPage,
+  type ActivityRiskTab,
+} from './components/pages/ActivityRiskPage';
+import { SettingsPage } from './components/pages/SettingsPage';
 import { WalletHeader } from './components/wallet/WalletHeader';
+import { WalletAllocationPanel } from './components/wallet/WalletAllocationPanel';
+import { WalletDirectoryView } from './components/wallet/WalletDirectoryView';
 import { KpiStrip } from './components/wallet/KpiStrip';
 import { PnlChart } from './components/wallet/PnlChart';
 import {
@@ -51,6 +71,7 @@ import {
 import { AddWalletSmartPasteModal } from './components/modals/AddWalletSmartPasteModal';
 import { EditWalletModal } from './components/modals/EditWalletModal';
 import { BackupJsonModal } from './components/modals/BackupJsonModal';
+import { QuickJumpModal } from './components/modals/QuickJumpModal';
 import { Button } from './components/ui/Primitives';
 import {
   ToastContainer,
@@ -66,7 +87,76 @@ import {
 import { useThrottledValue } from './hooks/useThrottledValue';
 import { shortenAddress } from './utils/format';
 
+type DashboardWalletScope = 'ALL' | 'PINNED' | 'WHALE_10M';
+
 const MAX_PINNED_LIVE_WS = MAX_WS_USER_FILLS_SUBSCRIPTIONS - 1;
+const WHALE_10M_THRESHOLD_USD = 10_000_000;
+
+const DASHBOARD_SCOPE_OPTIONS: ReadonlyArray<{
+  value: DashboardWalletScope;
+  label: string;
+  description: string;
+}> = [
+  { value: 'ALL', label: 'Semua Wallet', description: 'Seluruh wallet aktif di watchlist' },
+  { value: 'PINNED', label: 'Hanya Pinned', description: 'Fokus wallet prioritas berbintang' },
+  { value: 'WHALE_10M', label: 'Whale ≥ $10M', description: 'Ekuitas minimal $10M' },
+];
+
+const BACK_LABEL_BY_PAGE: Record<Exclude<AppPageId, 'walletDetail'>, string> = {
+  dashboard: 'Kembali ke Dashboard',
+  wallets: 'Kembali ke Daftar Wallet',
+  consensus: 'Kembali ke Konsensus',
+  activityRisk: 'Kembali ke Aktivitas',
+  settings: 'Kembali ke Pengaturan',
+};
+
+interface ParsedHashRoute {
+  page: AppPageId;
+  address?: string;
+  activityTab?: ActivityRiskTab;
+}
+
+function parseHashRoute(rawHash: string): ParsedHashRoute | null {
+  const cleaned = rawHash.replace(/^#\/?/, '').trim();
+  if (!cleaned) return null;
+  const [pathPart] = cleaned.split('?');
+  const path = (pathPart ?? '').toLowerCase();
+  if (path === 'dashboard') return { page: 'dashboard' };
+  if (path === 'wallets') return { page: 'wallets' };
+  if (path === 'consensus') return { page: 'consensus' };
+  if (path === 'activity') return { page: 'activityRisk', activityTab: 'feed' };
+  if (path === 'risk') return { page: 'activityRisk', activityTab: 'risk' };
+  if (path === 'settings') return { page: 'settings' };
+  if (path.startsWith('wallet/')) {
+    const addr = path.slice('wallet/'.length).trim().toLowerCase();
+    if (/^0x[a-f0-9]{40}$/.test(addr)) {
+      return { page: 'walletDetail', address: addr };
+    }
+    return { page: 'wallets' };
+  }
+  return null;
+}
+
+function buildHashForRoute(
+  page: AppPageId,
+  address: string | null,
+  activityTab: ActivityRiskTab,
+): string {
+  switch (page) {
+    case 'dashboard':
+      return '#dashboard';
+    case 'wallets':
+      return '#wallets';
+    case 'walletDetail':
+      return address ? `#wallet/${address.toLowerCase()}` : '#wallets';
+    case 'consensus':
+      return '#consensus';
+    case 'activityRisk':
+      return activityTab === 'risk' ? '#risk' : '#activity';
+    case 'settings':
+      return '#settings';
+  }
+}
 
 export function App() {
   const wallets = useWatchlistStore((s) => s.wallets);
@@ -83,24 +173,145 @@ export function App() {
   const hydrateFromDb = useWatchlistStore((s) => s.hydrateFromDb);
   const syncWalletsFromExternal = useWatchlistStore((s) => s.syncWalletsFromExternal);
 
-  const [activeView, setActiveView] = useState<AppActiveView>('overview');
-  const [topNavSection, setTopNavSection] = useState<TopNavSection>('overview');
-  const [overviewBottomTab, setOverviewBottomTab] = useState<OverviewBottomTab>('feed');
+  // 5-Page Navigation + Drill-Down Detail Wallet (synced with browser/mobile Back via hash history)
+  const initialHashRoute = useMemo<ParsedHashRoute | null>(
+    () => (typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : null),
+    [],
+  );
+  const [activePage, setActivePage] = useState<AppPageId>(
+    () => initialHashRoute?.page ?? 'dashboard',
+  );
+  const [returnPage, setReturnPage] = useState<Exclude<AppPageId, 'walletDetail'>>('wallets');
+  const [activityRiskTab, setActivityRiskTab] = useState<ActivityRiskTab>(
+    () => initialHashRoute?.activityTab ?? 'feed',
+  );
+  const [focusedConsensusCoin, setFocusedConsensusCoin] = useState<string | null>(null);
+  const [dashboardScope, setDashboardScope] = useState<DashboardWalletScope>('ALL');
+  const [dashboardScopeOpen, setDashboardScopeOpen] = useState(false);
+
   const [activePanelTab, setActivePanelTab] = useState<WalletPanelTabId>('perp');
   const [pendingScrollToTransfers, setPendingScrollToTransfers] = useState(false);
   const [realizedScope, setRealizedScope] = useState<RealizedPnlScope>('ALL');
   const [portfolioScope, setPortfolioScope] = useState<PortfolioScope>('ALL');
-  const [excludeMarketMakers, setExcludeMarketMakers] = useState(true);
   const [feedRefreshSignal, setFeedRefreshSignal] = useState(0);
+  const [watchlistSearchQuery, setWatchlistSearchQuery] = useState('');
+
+  // Persisted global preferences (backward-compatible fallbacks for existing localStorage)
+  const excludeMarketMakers = uiPrefs.excludeMarketMakers ?? true;
+  const isSidebarCollapsed = uiPrefs.sidebarCollapsed ?? false;
+  const whaleThresholdUsd = uiPrefs.whaleThresholdUsd ?? WHALE_10M_THRESHOLD_USD;
+  const feedMinNotionalUsd = uiPrefs.feedMinNotionalUsd ?? 10_000;
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState<WatchlistWalletRecord | null>(null);
-  const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
-  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [backupModalMode, setBackupModalMode] = useState<'both' | 'import' | null>(null);
+  const [isQuickJumpOpen, setIsQuickJumpOpen] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const dashboardScopeRef = useRef<HTMLDivElement | null>(null);
   const dbHydratedRef = useRef(false);
+  const inAppHistoryDepthRef = useRef(0);
+
+  // Apply initial wallet address from URL hash if bookmarked/deep-linked
+  useEffect(() => {
+    if (initialHashRoute?.page === 'walletDetail' && initialHashRoute.address) {
+      selectAddress(initialHashRoute.address);
+    }
+    if (typeof window !== 'undefined' && !window.location.hash) {
+      try {
+        window.history.replaceState(null, '', '#dashboard');
+      } catch {
+        // ignore restricted history environments
+      }
+    }
+  }, [initialHashRoute, selectAddress]);
+
+  const syncBrowserHash = useCallback(
+    (
+      page: AppPageId,
+      options: {
+        address?: string | null;
+        activityTab?: ActivityRiskTab;
+        replace?: boolean;
+      } = {},
+    ) => {
+      if (typeof window === 'undefined') return;
+      const nextHash = buildHashForRoute(
+        page,
+        options.address ?? selectedAddress,
+        options.activityTab ?? activityRiskTab,
+      );
+      if (window.location.hash === nextHash) return;
+      try {
+        if (options.replace) {
+          window.history.replaceState(null, '', nextHash);
+        } else {
+          window.history.pushState(null, '', nextHash);
+          inAppHistoryDepthRef.current += 1;
+        }
+      } catch {
+        // ignore restricted history environments
+      }
+    },
+    [selectedAddress, activityRiskTab],
+  );
+
+  // Listen to browser/mobile Back & Forward buttons (`popstate` / `hashchange`)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const applyFromLocation = () => {
+      const parsed = parseHashRoute(window.location.hash);
+      if (!parsed) {
+        setActivePage('dashboard');
+        return;
+      }
+      if (parsed.page === 'walletDetail' && parsed.address) {
+        selectAddress(parsed.address);
+      }
+      if (parsed.activityTab) {
+        setActivityRiskTab(parsed.activityTab);
+      }
+      setPendingScrollToTransfers(false);
+      setActivePage(parsed.page);
+    };
+
+    const onPopState = () => {
+      inAppHistoryDepthRef.current = Math.max(0, inAppHistoryDepthRef.current - 1);
+      applyFromLocation();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [selectAddress]);
+
+  // Global Ctrl+K / Cmd+K Quick Jump Shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsQuickJumpOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && dashboardScopeOpen) {
+        setDashboardScopeOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dashboardScopeOpen]);
+
+  useEffect(() => {
+    if (!dashboardScopeOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (
+        dashboardScopeRef.current &&
+        !dashboardScopeRef.current.contains(ev.target as Node)
+      ) {
+        setDashboardScopeOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [dashboardScopeOpen]);
 
   const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -173,9 +384,12 @@ export function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, [syncWalletsFromExternal]);
 
-  // Live Dexie snapshot query throttled at 500ms (NEVER scans raw `fillsToday`)
+  // Live Dexie snapshot + portfolioCache queries throttled at 500ms (NEVER scans raw `fillsToday`)
   const rawLiveSnapshots = useLiveQuery(() => trackerDb.walletSnapshots.toArray(), [], []);
   const liveSnapshots = useThrottledValue(rawLiveSnapshots, 500);
+
+  const rawLivePortfolios = useLiveQuery(() => trackerDb.portfolioCache.toArray(), [], []);
+  const livePortfolios = useThrottledValue(rawLivePortfolios, 500);
 
   const snapshotsByAddress = useMemo(() => {
     const map = new Map<string, WalletSnapshotRecord>();
@@ -185,14 +399,140 @@ export function App() {
     return map;
   }, [liveSnapshots]);
 
-  const overviewSnapshotSummary = useMemo(
+  const portfoliosByAddress = useMemo(() => {
+    const map = new Map<string, PortfolioCacheRecord>();
+    for (const rec of livePortfolios) {
+      map.set(rec.address.trim().toLowerCase(), rec);
+    }
+    return map;
+  }, [livePortfolios]);
+
+  const cachedSpotMetaRecord = useLiveQuery(
+    () => trackerDb.metaCache.get('spotMeta'),
+    [],
+    undefined,
+  );
+  const cachedSpotLookup = useMemo(
+    () =>
+      cachedSpotMetaRecord?.data
+        ? buildSpotMetaLookup(cachedSpotMetaRecord.data as SpotMeta)
+        : null,
+    [cachedSpotMetaRecord],
+  );
+
+  const watchlistFilter = (uiPrefs.sidebarFilter ?? 'ALL') as WatchlistFilterMode;
+  const watchlistMinEquityUsd = uiPrefs.watchlistMinEquityUsd ?? 0;
+  const watchlistPnlFilter = (uiPrefs.watchlistPnlFilter ?? 'ALL') as WatchlistPnlFilter;
+  const watchlistPnlBasis = (uiPrefs.watchlistPnlBasis ?? 'activeUPnl') as WatchlistPnlBasis;
+  const watchlistSortBy = (uiPrefs.sortBy ?? 'accountValue') as WatchlistSortMode;
+  const watchlistSortDirection = (uiPrefs.watchlistSortDirection ?? 'desc') as WatchlistSortDirection;
+
+  // Scope counts for Dashboard scope switcher
+  const scopeCounts = useMemo(() => {
+    let pinned = 0;
+    let whale10m = 0;
+    for (const w of wallets) {
+      if (w.pinned) pinned++;
+      const snap = snapshotsByAddress.get(w.address.toLowerCase());
+      if (snap && Number.isFinite(snap.accountValueUsd) && snap.accountValueUsd >= WHALE_10M_THRESHOLD_USD) {
+        whale10m++;
+      }
+    }
+    return { all: wallets.length, pinned, whale10m };
+  }, [wallets, snapshotsByAddress]);
+
+  // Scoped wallets specifically for the restored Dashboard view
+  const dashboardScopedWallets = useMemo(() => {
+    let base = wallets;
+    if (dashboardScope === 'PINNED') {
+      base = wallets.filter((w) => w.pinned);
+    } else if (dashboardScope === 'WHALE_10M') {
+      base = wallets.filter((w) => {
+        const snap = snapshotsByAddress.get(w.address.toLowerCase());
+        return Boolean(
+          snap &&
+            Number.isFinite(snap.accountValueUsd) &&
+            snap.accountValueUsd >= WHALE_10M_THRESHOLD_USD,
+        );
+      });
+    }
+
+    if (watchlistMinEquityUsd > 0 || watchlistPnlFilter !== 'ALL') {
+      return filterAndSortWatchlist(base, snapshotsByAddress, {
+        minEquityUsd: watchlistMinEquityUsd,
+        pnlFilter: watchlistPnlFilter,
+        pnlBasis: watchlistPnlBasis,
+        portfoliosByAddress,
+        sortBy: 'addedAt',
+        sortDirection: 'asc',
+        pinFirst: false,
+      }).map((r) => r.wallet);
+    }
+
+    return base;
+  }, [
+    wallets,
+    dashboardScope,
+    snapshotsByAddress,
+    portfoliosByAddress,
+    watchlistMinEquityUsd,
+    watchlistPnlFilter,
+    watchlistPnlBasis,
+  ]);
+
+  // Full watchlist KPIs & Consensus (for sidebar, ConsensusPage, ActivityRiskPage, QuickJump)
+  const fullOverviewSummary = useMemo(
     () =>
       computeOverviewKpis({
         wallets,
         snapshots: liveSnapshots,
         excludeMarketMakers,
+        spotLookup: cachedSpotLookup,
+      }),
+    [wallets, liveSnapshots, excludeMarketMakers, cachedSpotLookup],
+  );
+
+  const fullMarketConsensus = useMemo(
+    () =>
+      computeCoinConsensus({
+        wallets,
+        snapshots: liveSnapshots,
+        excludeMarketMakers,
       }),
     [wallets, liveSnapshots, excludeMarketMakers],
+  );
+
+  // Scoped KPIs & Consensus for the restored 3-Row Dashboard
+  const dashboardOverviewSummary = useMemo(
+    () =>
+      computeOverviewKpis({
+        wallets: dashboardScopedWallets,
+        snapshots: liveSnapshots,
+        excludeMarketMakers,
+        spotLookup: cachedSpotLookup,
+      }),
+    [dashboardScopedWallets, liveSnapshots, excludeMarketMakers, cachedSpotLookup],
+  );
+
+  const dashboardMarketConsensus = useMemo(
+    () =>
+      computeCoinConsensus({
+        wallets: dashboardScopedWallets,
+        snapshots: liveSnapshots,
+        excludeMarketMakers,
+      }),
+    [dashboardScopedWallets, liveSnapshots, excludeMarketMakers],
+  );
+
+  const searchableCoins = useMemo<TopBarSearchableCoin[]>(
+    () =>
+      fullMarketConsensus.perpCoins.slice(0, 40).map((c) => ({
+        coin: c.coin,
+        ticker: c.ticker,
+        totalExposureUsd: c.totalExposureUsd,
+        biasDirection: c.biasDirection,
+      })),
+    [fullMarketConsensus.perpCoins],
   );
 
   const activeWalletRecord = useMemo(
@@ -201,13 +541,44 @@ export function App() {
   );
 
   const existingAddresses = useMemo(() => wallets.map((w) => w.address), [wallets]);
-  const totalPinnedCount = useMemo(
-    () => wallets.filter((w) => w.pinned).length,
+  const existingWalletHints = useMemo(
+    () => wallets.map((w) => ({ address: w.address, label: w.label })),
     [wallets],
   );
+  const totalPinnedCount = scopeCounts.pinned;
+
+  const orderedWatchlistAddresses = useMemo(() => {
+    const rows = filterAndSortWatchlist(wallets, snapshotsByAddress, {
+      query: watchlistSearchQuery,
+      filter: watchlistFilter,
+      excludeMarketMakers,
+      matchPositionCoins: true,
+      minEquityUsd: watchlistMinEquityUsd,
+      pnlFilter: watchlistPnlFilter,
+      pnlBasis: watchlistPnlBasis,
+      portfoliosByAddress,
+      sortBy: watchlistSortBy,
+      sortDirection: watchlistSortDirection,
+      pinFirst: true,
+    });
+    return rows.length > 0 ? rows.map((r) => r.wallet.address) : wallets.map((w) => w.address);
+  }, [
+    wallets,
+    snapshotsByAddress,
+    portfoliosByAddress,
+    watchlistSearchQuery,
+    watchlistFilter,
+    excludeMarketMakers,
+    watchlistMinEquityUsd,
+    watchlistPnlFilter,
+    watchlistPnlBasis,
+    watchlistSortBy,
+    watchlistSortDirection,
+  ]);
 
   const effectiveAddress = selectedAddress ?? wallets[0]?.address ?? null;
-  const activeWalletAddressForEngine = activeView === 'wallet' ? effectiveAddress : null;
+  const activeWalletAddressForEngine =
+    activePage === 'walletDetail' ? effectiveAddress : null;
 
   const activeHip3DexsFromSnapshot = useMemo(() => {
     if (!activeWalletAddressForEngine) return [] as string[];
@@ -228,23 +599,8 @@ export function App() {
     [pushToast],
   );
 
-  const cachedSpotMetaRecord = useLiveQuery(
-    () => trackerDb.metaCache.get('spotMeta'),
-    [],
-    undefined,
-  );
-  const cachedSpotLookup = useMemo(
-    () =>
-      cachedSpotMetaRecord?.data
-        ? buildSpotMetaLookup(cachedSpotMetaRecord.data as SpotMeta)
-        : null,
-    [cachedSpotMetaRecord],
-  );
-
   const sweepIntervalMode: SweepIntervalMode = uiPrefs.sweepIntervalMode ?? '2m';
 
-  // Realtime Engine: Single-Tab Lock + Sweep Worker + WS + Visibility Auto-Pause
-  // NEVER subscribes to `liveMidsStore` or `sweepProgressStore` so App stays isolated.
   const realtime = useRealtimeEngine({
     wallets,
     activeAddress: activeWalletAddressForEngine,
@@ -261,12 +617,28 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [liveSnapshots, realtime.cacheSyncTick]);
 
-  const dataHookTab: DetailTabId = activePanelTab === 'activity' ? 'perp' : activePanelTab;
+  const dataHookTab: DetailTabId =
+    activePanelTab === 'activity' ? 'perp' : activePanelTab;
+
   const wallet = useSingleWalletData(
     activeWalletAddressForEngine,
     dataHookTab,
     realtime.isLeader,
   );
+
+  // Cache-first throttled portfolio sync when viewing 7D / 30D / All-Time PnL (Leader Tab only)
+  useEffect(() => {
+    if (!realtime.isLeader || watchlistPnlBasis === 'activeUPnl' || wallets.length === 0) {
+      return;
+    }
+    realtime.syncPortfolios({ force: false });
+    const timer = window.setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        realtime.syncPortfolios({ force: false });
+      }
+    }, WATCHLIST_PORTFOLIO_CACHE_TTL_MS);
+    return () => window.clearInterval(timer);
+  }, [realtime.isLeader, realtime.syncPortfolios, watchlistPnlBasis, wallets.length]);
 
   const handleChangeSweepIntervalMode = useCallback(
     (mode: SweepIntervalMode) => setUiPrefs({ sweepIntervalMode: mode }),
@@ -280,92 +652,210 @@ export function App() {
     [setUiPrefs],
   );
 
+  const handleChangeWatchlistMinEquityUsd = useCallback(
+    (minUsd: number) => {
+      setUiPrefs({ watchlistMinEquityUsd: Math.max(0, Math.round(minUsd)) });
+    },
+    [setUiPrefs],
+  );
+
+  const handleChangeWatchlistPnlFilter = useCallback(
+    (pnlFilter: WatchlistPnlFilter) => {
+      setUiPrefs({ watchlistPnlFilter: pnlFilter });
+    },
+    [setUiPrefs],
+  );
+
+  const handleChangeWatchlistPnlBasis = useCallback(
+    (pnlBasis: WatchlistPnlBasis) => {
+      setUiPrefs({ watchlistPnlBasis: pnlBasis });
+      if (pnlBasis !== 'activeUPnl' && realtime.isLeader) {
+        realtime.syncPortfolios({ force: false });
+      }
+    },
+    [setUiPrefs, realtime.isLeader, realtime.syncPortfolios],
+  );
+
+  const handleRefreshPortfolios = useCallback(() => {
+    if (!realtime.isLeader) return;
+    realtime.syncPortfolios({ force: true });
+  }, [realtime.isLeader, realtime.syncPortfolios]);
+
+  const handleRefreshAll = useCallback(() => {
+    realtime.refreshAll();
+    if (watchlistPnlBasis !== 'activeUPnl') {
+      realtime.syncPortfolios({ force: true });
+    }
+  }, [realtime.refreshAll, realtime.syncPortfolios, watchlistPnlBasis]);
+
   const handleChangeWatchlistSort = useCallback(
     (sortBy: WatchlistSortMode) => setUiPrefs({ sortBy }),
     [setUiPrefs],
   );
+
+  const handleChangeWatchlistSortDirection = useCallback(
+    (dir: WatchlistSortDirection) => setUiPrefs({ watchlistSortDirection: dir }),
+    [setUiPrefs],
+  );
+
+  const handleResetWatchlistFilters = useCallback(() => {
+    setWatchlistSearchQuery('');
+    setUiPrefs({
+      sidebarFilter: 'ALL',
+      watchlistMinEquityUsd: 0,
+      watchlistPnlFilter: 'ALL',
+    });
+  }, [setUiPrefs]);
 
   const handleToggleHideBalances = useCallback(() => {
     setUiPrefs({ hideBalances: !useWatchlistStore.getState().uiPrefs.hideBalances });
   }, [setUiPrefs]);
 
   const handleToggleExcludeMarketMakers = useCallback(() => {
-    setExcludeMarketMakers((prev) => !prev);
-  }, []);
+    const current = useWatchlistStore.getState().uiPrefs.excludeMarketMakers ?? true;
+    setUiPrefs({ excludeMarketMakers: !current });
+  }, [setUiPrefs]);
+
+  const handleToggleSidebarCollapse = useCallback(() => {
+    const current = useWatchlistStore.getState().uiPrefs.sidebarCollapsed ?? false;
+    setUiPrefs({ sidebarCollapsed: !current });
+  }, [setUiPrefs]);
+
+  const handleChangeWhaleThresholdUsd = useCallback(
+    (usd: number) => {
+      setUiPrefs({ whaleThresholdUsd: Math.max(1_000_000, Math.round(usd)) });
+    },
+    [setUiPrefs],
+  );
+
+  const handleChangeFeedMinNotionalUsd = useCallback(
+    (usd: number) => {
+      setUiPrefs({ feedMinNotionalUsd: Math.max(0, Math.round(usd)) });
+    },
+    [setUiPrefs],
+  );
+
+  const handleClearDailyCache = useCallback(async () => {
+    await clearDailyMarketCache(trackerDb);
+    setFeedRefreshSignal((n) => n + 1);
+    pushToast({
+      tone: 'success',
+      title: 'Cache harian berhasil dibersihkan',
+      description: 'Daftar wallet, label, tag, dan tanda Dibintangi Anda tetap aman.',
+    });
+    if (realtime.isLeader && wallets.length > 0) {
+      handleRefreshAll();
+    }
+  }, [pushToast, realtime.isLeader, wallets.length, handleRefreshAll]);
 
   const handleOpenAddModal = useCallback(() => setIsAddModalOpen(true), []);
   const handleCloseAddModal = useCallback(() => setIsAddModalOpen(false), []);
   const handleOpenEditModal = useCallback((w: WatchlistWalletRecord) => setEditingWallet(w), []);
   const handleCloseEditModal = useCallback(() => setEditingWallet(null), []);
-  const handleOpenBackupModal = useCallback(() => setIsBackupModalOpen(true), []);
-  const handleCloseBackupModal = useCallback(() => setIsBackupModalOpen(false), []);
-  const handleOpenMobileDrawer = useCallback(() => setIsMobileDrawerOpen(true), []);
-  const handleCloseMobileDrawer = useCallback(() => setIsMobileDrawerOpen(false), []);
+  const handleOpenBackupModal = useCallback(() => setBackupModalMode('both'), []);
+  const handleOpenImportOnlyModal = useCallback(() => setBackupModalMode('import'), []);
+  const handleCloseBackupModal = useCallback(() => setBackupModalMode(null), []);
+  const handleOpenQuickJump = useCallback(() => setIsQuickJumpOpen(true), []);
+  const handleCloseQuickJump = useCallback(() => setIsQuickJumpOpen(false), []);
+  const handleOpenMobileSidebar = useCallback(() => setIsMobileSidebarOpen(true), []);
+  const handleCloseMobileSidebar = useCallback(() => setIsMobileSidebarOpen(false), []);
 
-  const handleSelectTopSection = useCallback(
-    (section: TopNavSection) => {
-      if (section === 'wallet') {
-        if (!effectiveAddress) return;
-        setActiveView('wallet');
-        setTopNavSection('wallet');
-        return;
-      }
-
-      setActiveView('overview');
-      setTopNavSection(section);
+  const navigateToPage = useCallback(
+    (page: AppPageId) => {
+      setActivePage(page);
       setPendingScrollToTransfers(false);
-
-      if (section === 'activity') {
-        setOverviewBottomTab('feed');
-        window.setTimeout(() => {
-          document
-            .getElementById('overview-main-panel')
-            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 60);
-      } else if (section === 'risk') {
-        setOverviewBottomTab('risk');
-        window.setTimeout(() => {
-          document
-            .getElementById('overview-main-panel')
-            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 60);
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      syncBrowserHash(page);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [effectiveAddress],
+    [syncBrowserHash],
   );
 
-  const handleChangeOverviewBottomTab = useCallback((tab: OverviewBottomTab) => {
-    setOverviewBottomTab(tab);
-    setTopNavSection(tab === 'risk' ? 'risk' : tab === 'feed' ? 'overview' : 'overview');
+  const openWalletDetail = useCallback(
+    (
+      address: string,
+      options: { tab?: WalletPanelTabId; scrollToTransfers?: boolean } = {},
+    ) => {
+      if (activePage !== 'walletDetail') {
+        setReturnPage(activePage);
+      }
+      selectAddress(address);
+      setActivePanelTab(
+        options.scrollToTransfers ? 'activity' : (options.tab ?? 'perp'),
+      );
+      setPendingScrollToTransfers(Boolean(options.scrollToTransfers));
+      setActivePage('walletDetail');
+      syncBrowserHash('walletDetail', { address });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [activePage, selectAddress, syncBrowserHash],
+  );
+
+  const handleBackFromWalletDetail = useCallback(() => {
+    setPendingScrollToTransfers(false);
+    if (typeof window !== 'undefined' && inAppHistoryDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    setActivePage(returnPage);
+    syncBrowserHash(returnPage, { replace: true });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [returnPage, syncBrowserHash]);
+
+  const handleNavigateToConsensus = useCallback(
+    (coin?: string) => {
+      if (coin) setFocusedConsensusCoin(coin);
+      setActivePage('consensus');
+      syncBrowserHash('consensus');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [syncBrowserHash],
+  );
+
+  const handleNavigateToActivityRisk = useCallback(
+    (tab: ActivityRiskTab = 'feed') => {
+      setActivityRiskTab(tab);
+      setActivePage('activityRisk');
+      syncBrowserHash('activityRisk', { activityTab: tab });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [syncBrowserHash],
+  );
+
+  const handleChangeActivityRiskTab = useCallback(
+    (tab: ActivityRiskTab) => {
+      setActivityRiskTab(tab);
+      syncBrowserHash('activityRisk', { activityTab: tab, replace: true });
+    },
+    [syncBrowserHash],
+  );
+
+  const handleClearFocusedCoin = useCallback(() => {
+    setFocusedConsensusCoin(null);
   }, []);
 
-  const handleSelectAddress = useCallback(
-    (address: string) => {
-      selectAddress(address);
-      setActivePanelTab('perp');
-      setPendingScrollToTransfers(false);
-      setActiveView('wallet');
-      setTopNavSection('wallet');
+  const handleStepWallet = useCallback(
+    (delta: -1 | 1) => {
+      if (orderedWatchlistAddresses.length <= 1 || !effectiveAddress) return;
+      const currentIdx = orderedWatchlistAddresses.indexOf(effectiveAddress);
+      const baseIdx = currentIdx >= 0 ? currentIdx : 0;
+      const nextIdx =
+        (baseIdx + delta + orderedWatchlistAddresses.length) % orderedWatchlistAddresses.length;
+      const nextAddress = orderedWatchlistAddresses[nextIdx];
+      if (nextAddress) {
+        selectAddress(nextAddress);
+        setActivePanelTab('perp');
+        syncBrowserHash('walletDetail', { address: nextAddress, replace: true });
+      }
     },
-    [selectAddress],
+    [orderedWatchlistAddresses, effectiveAddress, selectAddress, syncBrowserHash],
   );
 
-  const handleNavigateFromOverview = useCallback(
-    (target: OverviewNavigateTarget) => {
-      selectAddress(target.address);
-      setActivePanelTab(target.scrollToTransfers ? 'activity' : (target.tab ?? 'perp'));
-      setPendingScrollToTransfers(Boolean(target.scrollToTransfers));
-      setActiveView('wallet');
-      setTopNavSection('wallet');
-    },
-    [selectAddress],
-  );
+  const handlePrevWallet = useCallback(() => handleStepWallet(-1), [handleStepWallet]);
+  const handleNextWallet = useCallback(() => handleStepWallet(1), [handleStepWallet]);
 
   useEffect(() => {
     if (
-      activeView !== 'wallet' ||
+      activePage !== 'walletDetail' ||
       !pendingScrollToTransfers ||
       wallet.isLoading ||
       !wallet.equity
@@ -378,7 +868,7 @@ export function App() {
       setPendingScrollToTransfers(false);
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [activeView, pendingScrollToTransfers, wallet.isLoading, wallet.equity]);
+  }, [activePage, pendingScrollToTransfers, wallet.isLoading, wallet.equity]);
 
   const handleChangePortfolioPeriod = useCallback(
     (period: PortfolioPeriodKey) => setUiPrefs({ portfolioPeriod: period }),
@@ -392,13 +882,10 @@ export function App() {
   const handleMonitorAddress = useCallback(
     async (address: string, suggestedLabel?: string) => {
       const normalized = address.trim().toLowerCase();
-      const existing = wallets.find((w) => w.address === normalized);
+      const existing = wallets.find((w) => w.address.trim().toLowerCase() === normalized);
 
       if (existing) {
-        selectAddress(normalized);
-        setActivePanelTab('perp');
-        setActiveView('wallet');
-        setTopNavSection('wallet');
+        openWalletDetail(normalized, { tab: 'perp' });
         pushToast({
           tone: 'brand',
           title: 'Membuka wallet dari watchlist',
@@ -417,13 +904,14 @@ export function App() {
         trackerDb,
       );
 
-      selectAddress(normalized);
-      setActivePanelTab('perp');
-      setActiveView('wallet');
-      setTopNavSection('wallet');
+      openWalletDetail(normalized, { tab: 'perp' });
 
       if (added.length > 0) {
-        realtime.syncWalletsNow(added.map((w) => w.address));
+        const addedAddrs = added.map((w) => w.address);
+        realtime.syncWalletsNow(addedAddrs);
+        if (watchlistPnlBasis !== 'activeUPnl') {
+          realtime.syncPortfolios({ addresses: addedAddrs });
+        }
         pushToast({
           tone: 'success',
           title: 'Ditambahkan ke Watchlist Dexie',
@@ -431,26 +919,36 @@ export function App() {
         });
       }
     },
-    [wallets, selectAddress, addWallets, realtime, pushToast],
+    [wallets, openWalletDetail, addWallets, realtime, watchlistPnlBasis, pushToast],
   );
 
   const handleAddSmartPaste = useCallback(
     async (entries: ReadonlyArray<{ address: string; label?: string }>) => {
-      const { added } = await addWallets(entries, trackerDb);
+      const { added, skipped } = await addWallets(entries, trackerDb);
       if (added.length > 0) {
-        realtime.syncWalletsNow(added.map((w) => w.address));
-        selectAddress(added[0]!.address);
-        setActivePanelTab('perp');
-        setActiveView('wallet');
-        setTopNavSection('wallet');
+        const addedAddrs = added.map((w) => w.address);
+        realtime.syncWalletsNow(addedAddrs);
+        if (watchlistPnlBasis !== 'activeUPnl') {
+          realtime.syncPortfolios({ addresses: addedAddrs });
+        }
+        openWalletDetail(added[0]!.address, { tab: 'perp' });
         pushToast({
           tone: 'success',
-          title: `${added.length} wallet ditambahkan ke watchlist`,
-          description: `Menyinkronkan ${added[0]!.label} (${shortenAddress(added[0]!.address)})...`,
+          title: `${added.length} wallet baru ditambahkan`,
+          description:
+            skipped.length > 0
+              ? `${skipped.length} duplikat dilewati · Menyinkronkan ${added[0]!.label}...`
+              : `Menyinkronkan ${added[0]!.label} (${shortenAddress(added[0]!.address)})...`,
+        });
+      } else if (skipped.length > 0) {
+        pushToast({
+          tone: 'warning',
+          title: 'Alamat sudah ada di Watchlist',
+          description: `${skipped.length} alamat duplikat dilewati otomatis.`,
         });
       }
     },
-    [addWallets, realtime, selectAddress, pushToast],
+    [addWallets, realtime, watchlistPnlBasis, openWalletDetail, pushToast],
   );
 
   const handleTogglePinWithLimitHint = useCallback(
@@ -460,8 +958,8 @@ export function App() {
       if (willPin && totalPinnedCount + 1 > MAX_PINNED_LIVE_WS) {
         pushToast({
           tone: 'warning',
-          title: `Batas prioritas live WS tercapai (${totalPinnedCount + 1}/${MAX_PINNED_LIVE_WS} Pinned)`,
-          description: `Maks. ${MAX_WS_USER_FILLS_SUBSCRIPTIONS} user unik aktif di WebSocket (1 aktif + ${MAX_PINNED_LIVE_WS} Pinned teratas).`,
+          title: `Batas prioritas live WS tercapai (${totalPinnedCount + 1}/${MAX_PINNED_LIVE_WS} Dibintangi)`,
+          description: `Maks. ${MAX_WS_USER_FILLS_SUBSCRIPTIONS} user unik aktif di WebSocket (1 aktif + ${MAX_PINNED_LIVE_WS} Dibintangi teratas).`,
         });
       }
     },
@@ -487,6 +985,10 @@ export function App() {
     async (address: string) => {
       const target = wallets.find((w) => w.address === address);
       await removeWallet(address, trackerDb);
+      if (activePage === 'walletDetail' && selectedAddress === address) {
+        setActivePage('wallets');
+        syncBrowserHash('wallets', { replace: true });
+      }
       pushToast({
         tone: 'warning',
         title: 'Wallet dihapus dari watchlist',
@@ -495,7 +997,7 @@ export function App() {
           : shortenAddress(address),
       });
     },
-    [wallets, removeWallet, pushToast],
+    [wallets, removeWallet, activePage, selectedAddress, pushToast],
   );
 
   const handleImportJson = useCallback(
@@ -503,27 +1005,51 @@ export function App() {
       const res = await importJson(rawJson, mode, trackerDb);
       if (res.ok) {
         if ((mode === 'replace' && res.totalCount > 0) || res.addedCount > 0) {
-          realtime.refreshAll();
+          handleRefreshAll();
         }
-        pushToast({
-          tone: 'success',
-          title:
-            mode === 'replace'
-              ? `Watchlist diganti (${res.totalCount} wallet)`
-              : `Impor selesai (+${res.addedCount} baru, ${res.skippedCount} duplikat dilewati)`,
-          description: 'Tersimpan aman ke Dexie IndexedDB',
-        });
+        if (mode === 'replace') {
+          pushToast({
+            tone: 'success',
+            title: `Watchlist diganti (${res.totalCount} wallet)`,
+            description:
+              res.skippedCount > 0
+                ? `${res.skippedCount} duplikat internal dilewati otomatis`
+                : 'Tersimpan aman ke Dexie IndexedDB',
+          });
+        } else if (res.addedCount > 0) {
+          pushToast({
+            tone: 'success',
+            title: `Impor selesai: ${res.addedCount} wallet baru masuk`,
+            description:
+              res.skippedCount > 0
+                ? `${res.skippedCount} duplikat dilewati otomatis · Total ${res.totalCount} wallet`
+                : `Total ${res.totalCount} wallet tersimpan di Dexie`,
+          });
+        } else {
+          pushToast({
+            tone: 'warning',
+            title: 'Tidak ada wallet baru ditambahkan',
+            description:
+              res.skippedCount > 0
+                ? `${res.skippedCount} alamat sudah ada di Watchlist (duplikat dilewati)`
+                : 'Daftar wallet pada file JSON kosong.',
+          });
+        }
       }
       return res;
     },
-    [importJson, realtime, pushToast],
+    [importJson, handleRefreshAll, pushToast],
   );
 
   const handleLoadSeedWallets = useCallback(async () => {
     const seeds = createSeedWatchlistRecords();
     const { added } = await addWallets(seeds, trackerDb);
     if (added.length > 0) {
-      realtime.syncWalletsNow(added.map((w) => w.address));
+      const addedAddrs = added.map((w) => w.address);
+      realtime.syncWalletsNow(addedAddrs);
+      if (watchlistPnlBasis !== 'activeUPnl') {
+        realtime.syncPortfolios({ addresses: addedAddrs });
+      }
       selectAddress(added[0]!.address);
       pushToast({
         tone: 'success',
@@ -531,7 +1057,7 @@ export function App() {
         description: 'Mencakup akun default, unifiedAccount, Borrow/Lend, dan HIP-3',
       });
     }
-  }, [addWallets, realtime, selectAddress, pushToast]);
+  }, [addWallets, realtime, watchlistPnlBasis, selectAddress, pushToast]);
 
   const handleTakeOverLeadership = useCallback(() => {
     realtime.takeOverLeadership();
@@ -576,158 +1102,418 @@ export function App() {
     [wallet.ensureTabLoaded],
   );
 
-  const handleRailRefresh = useCallback(() => {
-    if (activeView === 'wallet' && effectiveAddress) {
-      wallet.refresh();
-    } else {
-      realtime.refreshAll();
-    }
-  }, [activeView, effectiveAddress, wallet.refresh, realtime.refreshAll]);
-
   const walletLabel =
     activeWalletRecord?.label ??
     (effectiveAddress ? `Wallet ${shortenAddress(effectiveAddress)}` : 'Watchlist');
 
-  const activeSnap = effectiveAddress
-    ? snapshotsByAddress.get(effectiveAddress.toLowerCase()) ?? null
-    : null;
-  const activeWalletEquityUsd =
-    wallet.equity?.accountValueUsd ?? activeSnap?.accountValueUsd ?? null;
-  const activeWalletModeLabel = wallet.mode ?? activeSnap?.mode ?? null;
-  const activeWalletIncomplete =
-    (wallet.equity?.balanceStatus ?? activeSnap?.balanceStatus) === 'belum lengkap';
+  const isDashboardProvisional =
+    dashboardScopedWallets.length > 0 &&
+    dashboardOverviewSummary.positionsSyncedCount < dashboardScopedWallets.length;
 
-  const isPositionsProvisional =
-    wallets.length > 0 && overviewSnapshotSummary.positionsSyncedCount < wallets.length;
+  const activeScopeOption =
+    DASHBOARD_SCOPE_OPTIONS.find((opt) => opt.value === dashboardScope) ??
+    DASHBOARD_SCOPE_OPTIONS[0]!;
+
+  const legacyTopSection: TopNavSection =
+    activePage === 'wallets' || activePage === 'walletDetail'
+      ? 'wallet'
+      : activePage === 'activityRisk'
+        ? activityRiskTab === 'risk'
+          ? 'risk'
+          : 'activity'
+        : 'overview';
+
+  const topBreadcrumbs = useMemo<TopBarBreadcrumbItem[]>(() => {
+    switch (activePage) {
+      case 'dashboard':
+        return [{ label: 'Dashboard' }, { label: 'Ringkasan Whale' }];
+      case 'wallets':
+        return [{ label: 'Daftar Wallet' }];
+      case 'consensus':
+        return [{ label: 'Konsensus Pasar' }];
+      case 'activityRisk':
+        return [{ label: 'Aktivitas & Risiko' }];
+      case 'settings':
+        return [{ label: 'Pengaturan' }];
+      case 'walletDetail':
+        return [
+          { label: 'Daftar Wallet', onClick: () => navigateToPage('wallets') },
+          { label: walletLabel },
+        ];
+    }
+  }, [activePage, walletLabel, navigateToPage]);
 
   return (
-    <div className="min-h-screen bg-canvas text-text-primary flex flex-col overflow-x-clip pb-[calc(64px+env(safe-area-inset-bottom))] lg:pb-0">
-      {/* Full-Width 56px Top Navigation Bar (NO left sidebar) */}
-      <AppTopBar
-        activeSection={topNavSection}
-        wallets={wallets}
-        snapshotsByAddress={snapshotsByAddress}
-        selectedAddress={effectiveAddress}
-        highLiqRiskCount={overviewSnapshotSummary.highLiqRiskPositionCount}
+    <div className="min-h-screen bg-canvas text-text-primary flex overflow-x-clip">
+      {/* Collapsible Left Sidebar — 5 Distinct Pages + Bottom Sync Dock & Backup JSON */}
+      <AppSidebar
+        activePage={activePage}
         totalWallets={wallets.length}
-        mmWalletCount={overviewSnapshotSummary.mmWalletCount}
-        nonMmWalletCount={overviewSnapshotSummary.nonMmWalletCount}
-        positionsSyncedCount={overviewSnapshotSummary.positionsSyncedCount}
-        nonMmFillsSyncedCount={overviewSnapshotSummary.nonMmFillsSyncedCount}
-        ledgerSyncedCount={overviewSnapshotSummary.ledgerSyncedCount}
+        positionsSyncedCount={fullOverviewSummary.positionsSyncedCount}
+        highLiqRiskCount={fullOverviewSummary.highLiqRiskPositionCount}
+        excludeMarketMakers={excludeMarketMakers}
         isLeader={realtime.isLeader}
         wsStatus={realtime.wsStatus}
         sweepIntervalMode={sweepIntervalMode}
-        hideBalances={uiPrefs.hideBalances}
-        onSelectSection={handleSelectTopSection}
-        onSelectAddress={handleSelectAddress}
-        onOpenMobileWatchlist={handleOpenMobileDrawer}
-        onOpenAddModal={handleOpenAddModal}
-        onToggleHideBalances={handleToggleHideBalances}
+        collapsed={isSidebarCollapsed}
+        mobileOpen={isMobileSidebarOpen}
+        onToggleCollapse={handleToggleSidebarCollapse}
+        onCloseMobile={handleCloseMobileSidebar}
+        onSelectPage={navigateToPage}
+        onOpenBackupModal={handleOpenBackupModal}
         onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
-        onRefreshAll={realtime.refreshAll}
+        onRefreshAll={handleRefreshAll}
         onCancelSweep={realtime.stopRefreshAll}
         onTakeOverLeadership={handleTakeOverLeadership}
       />
 
-      {/* Single-Tab Lock Passive Mode Banner */}
-      {realtime.isPassive ? (
-        <PassiveModeBanner onTakeOver={handleTakeOverLeadership} />
-      ) : null}
+      {/* Right Workspace Column */}
+      <div className="flex-1 min-w-0 flex flex-col pb-[calc(74px+env(safe-area-inset-bottom))] lg:pb-4 lg:pr-4">
+        <AppTopBar
+          shellMode="sidebar"
+          breadcrumbs={topBreadcrumbs}
+          activeSection={legacyTopSection}
+          wallets={wallets}
+          snapshotsByAddress={snapshotsByAddress}
+          portfoliosByAddress={portfoliosByAddress}
+          pnlBasis={watchlistPnlBasis}
+          searchableCoins={searchableCoins}
+          selectedAddress={effectiveAddress}
+          highLiqRiskCount={fullOverviewSummary.highLiqRiskPositionCount}
+          totalWallets={wallets.length}
+          mmWalletCount={fullOverviewSummary.mmWalletCount}
+          nonMmWalletCount={fullOverviewSummary.nonMmWalletCount}
+          positionsSyncedCount={fullOverviewSummary.positionsSyncedCount}
+          nonMmFillsSyncedCount={fullOverviewSummary.nonMmFillsSyncedCount}
+          ledgerSyncedCount={fullOverviewSummary.ledgerSyncedCount}
+          isLeader={realtime.isLeader}
+          wsStatus={realtime.wsStatus}
+          sweepIntervalMode={sweepIntervalMode}
+          hideBalances={uiPrefs.hideBalances}
+          excludeMarketMakers={excludeMarketMakers}
+          onOpenQuickJump={handleOpenQuickJump}
+          onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
+          onOpenSidebar={handleOpenMobileSidebar}
+          onSelectCoin={handleNavigateToConsensus}
+          onSelectSection={(sec) => {
+            if (sec === 'wallet') navigateToPage('wallets');
+            else if (sec === 'risk') handleNavigateToActivityRisk('risk');
+            else if (sec === 'activity') handleNavigateToActivityRisk('feed');
+            else navigateToPage('dashboard');
+          }}
+          onSelectAddress={(addr) => openWalletDetail(addr, { tab: 'perp' })}
+          onOpenMobileWatchlist={handleOpenMobileSidebar}
+          onOpenAddModal={handleOpenAddModal}
+          onToggleHideBalances={handleToggleHideBalances}
+          onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
+          onRefreshAll={handleRefreshAll}
+          onCancelSweep={realtime.stopRefreshAll}
+          onTakeOverLeadership={handleTakeOverLeadership}
+        />
 
-      {/* Welded 2-Column Asymmetric Bento Grid:
-          - Mobile (< lg): Hero Equity + 2×2 Actions (order-1) -> Main Content (order-2) -> Prioritas Cepat (order-3)
-          - Desktop (lg+): ~72% Left Main (col 1, spanning 2 rows) | ~28% Docked Right Rail (col 2) */}
-      <div className="flex-1 w-full max-w-[1600px] mx-auto lg:border-x border-white/[0.08] flex flex-col lg:grid lg:grid-cols-[minmax(0,72fr)_minmax(310px,28fr)] lg:grid-rows-[auto_1fr]">
-        {/* LEFT COLUMN (~72% on lg+, order-2 on mobile below Hero+Actions) */}
-        <main className="order-2 lg:order-none lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:border-r lg:border-white/[0.08] bg-surface-panel min-w-0 flex flex-col">
-          {activeView === 'overview' ? (
-            <OverviewPage
-              wallets={wallets}
-              snapshots={liveSnapshots}
-              spotLookup={cachedSpotLookup}
-              hideBalances={uiPrefs.hideBalances}
-              feedRefreshSignal={feedRefreshSignal}
-              excludeMarketMakers={excludeMarketMakers}
-              activeBottomTab={overviewBottomTab}
-              onChangeBottomTab={handleChangeOverviewBottomTab}
-              onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
-              onNavigateToWallet={handleNavigateFromOverview}
-              onOpenAddModal={handleOpenAddModal}
-              onLoadSeedWallets={handleLoadSeedWalletsClick}
-            />
-          ) : !effectiveAddress ? (
-            <div className="px-6 py-20 text-center space-y-4">
-              <div className="w-11 h-11 rounded-[8px] bg-surface-elevated border border-border-default mx-auto flex items-center justify-center text-text-muted">
-                <Inbox className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <div className="space-y-1.5">
-                <h1 className="text-[17px] font-semibold text-text-primary">
-                  Belum Ada Wallet di Watchlist
-                </h1>
-                <p className="text-[12.5px] text-text-secondary max-w-[440px] mx-auto">
-                  Tempel satu atau banyak alamat 0x... melalui Smart Paste, atau muat 22 alamat
-                  uji nyata Hyperliquid untuk mulai memantau.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                <Button variant="primary" size="md" onClick={handleOpenAddModal}>
-                  <Plus className="w-4 h-4" />
-                  <span>Tambah Wallet (Smart Paste)</span>
-                </Button>
-                <Button variant="secondary" size="md" onClick={handleLoadSeedWalletsClick}>
-                  <span>Muat Contoh Wallet Uji (22)</span>
-                </Button>
+        {/* Framed Matte `#121215` Main Canvas */}
+        <div className="flex-1 min-w-0 flex flex-col matte-content-shell lg:rounded-[18px] overflow-x-clip">
+          {realtime.isPassive ? (
+            <PassiveModeBanner onTakeOver={handleTakeOverLeadership} />
+          ) : null}
+
+          {/* Restored Previous Dashboard ContentHeader (ONLY on Dashboard so other pages stay distinct!) */}
+          {activePage === 'dashboard' ? (
+            <div>
+              <ContentHeader
+                breadcrumbs={[{ label: 'Dashboard' }, { label: 'Ringkasan Whale' }]}
+                title="Ringkasan Whale"
+                minEquityUsd={watchlistMinEquityUsd}
+                pnlFilter={watchlistPnlFilter}
+                pnlBasis={watchlistPnlBasis}
+                excludeMarketMakers={excludeMarketMakers}
+                isLeader={realtime.isLeader}
+                rightMetaText={`${activeScopeOption.label} · ${dashboardScopedWallets.length}/${wallets.length} wallet · Read-Only`}
+                onChangeMinEquityUsd={handleChangeWatchlistMinEquityUsd}
+                onChangePnlFilter={handleChangeWatchlistPnlFilter}
+                onChangePnlBasis={handleChangeWatchlistPnlBasis}
+                onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
+                onRefreshPortfolios={handleRefreshPortfolios}
+                onResetFilters={handleResetWatchlistFilters}
+              />
+
+              {/* Compact Dashboard Scope Selector Strip */}
+              <div className="px-4 sm:px-6 pb-3 flex flex-wrap items-center justify-between gap-2">
+                <div ref={dashboardScopeRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setDashboardScopeOpen((prev) => !prev)}
+                    aria-haspopup="listbox"
+                    aria-expanded={dashboardScopeOpen}
+                    className="h-[38px] sm:h-[30px] px-3.5 sm:px-3 rounded-full bg-[#18181D] hover:bg-surface-elevated border border-border-default inline-flex items-center gap-2 text-[12px] sm:text-[11.5px] font-medium text-text-body hover:text-text-primary transition-colors cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-text-muted shrink-0" aria-hidden="true" />
+                    <span>Cakupan: {activeScopeOption.label}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-text-muted transition-transform ${
+                        dashboardScopeOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {dashboardScopeOpen ? (
+                    <div
+                      role="listbox"
+                      aria-label="Pilih cakupan Dashboard"
+                      className="absolute left-0 top-[calc(100%+6px)] w-[248px] rounded-[14px] bg-[#16161B] border border-white/[0.12] shadow-2xl p-1.5 z-50"
+                    >
+                      {DASHBOARD_SCOPE_OPTIONS.map((opt) => {
+                        const selected = opt.value === dashboardScope;
+                        const count =
+                          opt.value === 'ALL'
+                            ? scopeCounts.all
+                            : opt.value === 'PINNED'
+                              ? scopeCounts.pinned
+                              : scopeCounts.whale10m;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => {
+                              setDashboardScope(opt.value);
+                              setDashboardScopeOpen(false);
+                            }}
+                            className={`w-full px-2.5 py-2 rounded-[9px] flex items-start justify-between gap-2 text-left transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-surface-elevated text-text-primary'
+                                : 'text-text-secondary hover:bg-white/[0.04] hover:text-text-primary'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-medium">
+                                {opt.label}{' '}
+                                <span className="text-[10.5px] text-text-muted num-mono">
+                                  ({count})
+                                </span>
+                              </div>
+                              <div className="text-[10.5px] text-text-muted mt-0.5">
+                                {opt.description}
+                              </div>
+                            </div>
+                            {selected ? (
+                              <Check className="w-3.5 h-3.5 text-text-primary mt-0.5 shrink-0" />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             </div>
-          ) : (
-            <div className="flex flex-col divide-y divide-white/[0.08] min-w-0">
-              {wallet.error ? (
-                <FriendlyErrorBanner message={wallet.error} onRetry={wallet.refresh} />
-              ) : null}
+          ) : null}
 
-              {wallet.borrowLendError && !wallet.error ? (
-                <div className="bg-[#17130C] px-5 py-3 text-[12px] text-[#FDE68A]">
-                  Status saldo masih ditandai <strong>belum lengkap</strong> karena{' '}
-                  <code className="num-mono">borrowLendUserState</code> gagal dimuat:{' '}
-                  {wallet.borrowLendError}
+          <main
+            className={`flex-1 w-full px-4 sm:px-6 pb-6 min-w-0 ${
+              activePage === 'dashboard' ? 'pt-1' : 'pt-5 sm:pt-6'
+            }`}
+          >
+            {activePage === 'dashboard' ? (
+              <DashboardPage
+                wallets={dashboardScopedWallets}
+                totalWatchlistCount={wallets.length}
+                scopeLabel={activeScopeOption.label}
+                snapshotsByAddress={snapshotsByAddress}
+                portfoliosByAddress={portfoliosByAddress}
+                kpis={dashboardOverviewSummary}
+                consensus={dashboardMarketConsensus}
+                isPositionsProvisional={isDashboardProvisional}
+                excludeMarketMakers={excludeMarketMakers}
+                pnlBasis={watchlistPnlBasis}
+                sortBy={watchlistSortBy}
+                isLeader={realtime.isLeader}
+                hideBalances={uiPrefs.hideBalances}
+                onChangeSortBy={handleChangeWatchlistSort}
+                onOpenAddModal={handleOpenAddModal}
+                onOpenBackupModal={handleOpenBackupModal}
+                onRefreshAll={handleRefreshAll}
+                onLoadSeedWallets={handleLoadSeedWalletsClick}
+                onResetScopeAndFilters={() => {
+                  setDashboardScope('ALL');
+                  handleResetWatchlistFilters();
+                }}
+                onNavigateToWallets={() => navigateToPage('wallets')}
+                onNavigateToWalletDetail={(addr) => openWalletDetail(addr, { tab: 'perp' })}
+                onNavigateToConsensus={handleNavigateToConsensus}
+              />
+            ) : activePage === 'wallets' ? (
+              <WalletDirectoryView
+                wallets={wallets}
+                snapshotsByAddress={snapshotsByAddress}
+                portfoliosByAddress={portfoliosByAddress}
+                selectedAddress={effectiveAddress}
+                isLeader={realtime.isLeader}
+                hideBalances={uiPrefs.hideBalances}
+                excludeMarketMakers={excludeMarketMakers}
+                whaleThresholdUsd={whaleThresholdUsd}
+                query={watchlistSearchQuery}
+                filter={watchlistFilter}
+                minEquityUsd={watchlistMinEquityUsd}
+                pnlFilter={watchlistPnlFilter}
+                pnlBasis={watchlistPnlBasis}
+                sortBy={watchlistSortBy}
+                sortDirection={watchlistSortDirection}
+                onChangeQuery={setWatchlistSearchQuery}
+                onChangeFilter={handleChangeWatchlistFilter}
+                onChangeMinEquityUsd={handleChangeWatchlistMinEquityUsd}
+                onChangePnlFilter={handleChangeWatchlistPnlFilter}
+                onChangePnlBasis={handleChangeWatchlistPnlBasis}
+                onChangeSortBy={handleChangeWatchlistSort}
+                onChangeSortDirection={handleChangeWatchlistSortDirection}
+                onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
+                onResetFilters={handleResetWatchlistFilters}
+                onRefreshPortfolios={handleRefreshPortfolios}
+                onTogglePin={(w) => void handleTogglePinWithLimitHint(w)}
+                onSelectWallet={(addr) => openWalletDetail(addr, { tab: 'perp' })}
+                onOpenEditModal={handleOpenEditModal}
+                onOpenAddModal={handleOpenAddModal}
+                onOpenBackupModal={handleOpenBackupModal}
+                onLoadSeedWallets={handleLoadSeedWalletsClick}
+              />
+            ) : activePage === 'consensus' ? (
+              <ConsensusPage
+                wallets={wallets}
+                snapshots={liveSnapshots}
+                spotLookup={cachedSpotLookup}
+                kpis={fullOverviewSummary}
+                consensus={fullMarketConsensus}
+                excludeMarketMakers={excludeMarketMakers}
+                hideBalances={uiPrefs.hideBalances}
+                whaleThresholdUsd={whaleThresholdUsd}
+                initialCoin={focusedConsensusCoin}
+                onClearInitialCoin={handleClearFocusedCoin}
+                onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
+                onSelectWallet={(addr, tab) => openWalletDetail(addr, { tab })}
+              />
+            ) : activePage === 'activityRisk' ? (
+              <ActivityRiskPage
+                activeTab={activityRiskTab}
+                onChangeTab={handleChangeActivityRiskTab}
+                wallets={wallets}
+                snapshots={liveSnapshots}
+                spotLookup={cachedSpotLookup}
+                kpis={fullOverviewSummary}
+                feedRefreshSignal={feedRefreshSignal}
+                excludeMarketMakers={excludeMarketMakers}
+                hideBalances={uiPrefs.hideBalances}
+                whaleThresholdUsd={whaleThresholdUsd}
+                defaultFeedMinNotionalUsd={feedMinNotionalUsd}
+                onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
+                onMonitorAddress={(addr) => void handleMonitorAddress(addr)}
+                onNavigateToWallet={(target) =>
+                  openWalletDetail(target.address, {
+                    tab: target.tab,
+                    scrollToTransfers: target.scrollToTransfers,
+                  })
+                }
+              />
+            ) : activePage === 'settings' ? (
+              <div className="space-y-4">
+                <div>
+                  <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-text-primary leading-tight">
+                    Pengaturan
+                  </h1>
+                  <p className="text-[12.5px] text-text-muted mt-0.5">
+                    Atur standar pemantauan whale, sinkronisasi, pemeliharaan cache harian, dan
+                    cadangan JSON lokal.
+                  </p>
                 </div>
-              ) : null}
+                <SettingsPage
+                  walletCount={wallets.length}
+                  pinnedCount={totalPinnedCount}
+                  mmWalletCount={fullOverviewSummary.mmWalletCount}
+                  positionsSyncedCount={fullOverviewSummary.positionsSyncedCount}
+                  isLeader={realtime.isLeader}
+                  wsStatus={realtime.wsStatus}
+                  sweepIntervalMode={sweepIntervalMode}
+                  excludeMarketMakers={excludeMarketMakers}
+                  hideBalances={uiPrefs.hideBalances}
+                  pnlBasis={watchlistPnlBasis}
+                  whaleThresholdUsd={whaleThresholdUsd}
+                  feedMinNotionalUsd={feedMinNotionalUsd}
+                  onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
+                  onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
+                  onToggleHideBalances={handleToggleHideBalances}
+                  onChangePnlBasis={handleChangeWatchlistPnlBasis}
+                  onChangeWhaleThresholdUsd={handleChangeWhaleThresholdUsd}
+                  onChangeFeedMinNotionalUsd={handleChangeFeedMinNotionalUsd}
+                  onRefreshAll={handleRefreshAll}
+                  onCancelSweep={realtime.stopRefreshAll}
+                  onRefreshPortfolios={handleRefreshPortfolios}
+                  onTakeOverLeadership={handleTakeOverLeadership}
+                  onClearDailyCache={handleClearDailyCache}
+                  onExportJson={exportJson}
+                  onOpenImportModal={handleOpenImportOnlyModal}
+                  onLoadSeedWallets={handleLoadSeedWalletsClick}
+                />
+              </div>
+            ) : !effectiveAddress ? (
+              <div className="rounded-[18px] bg-surface-panel border border-white/[0.075] px-6 py-20 text-center space-y-4">
+                <div className="w-11 h-11 rounded-[12px] bg-surface-elevated border border-border-default mx-auto flex items-center justify-center text-text-muted">
+                  <Inbox className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-[17px] font-semibold text-text-primary">
+                    Belum Ada Wallet Dipilih
+                  </h2>
+                  <p className="text-[12.5px] text-text-secondary max-w-[440px] mx-auto">
+                    Tambahkan alamat 0x... melalui Smart Paste, atau muat 22 alamat uji nyata
+                    Hyperliquid untuk mulai memantau.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                  <Button variant="primary" size="md" onClick={handleOpenAddModal}>
+                    <Plus className="w-4 h-4" />
+                    <span>Tambah Wallet (Smart Paste)</span>
+                  </Button>
+                  <Button variant="secondary" size="md" onClick={handleLoadSeedWalletsClick}>
+                    <span>Muat Contoh Wallet Uji (22)</span>
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4 min-w-0">
+                {wallet.error ? (
+                  <div className="rounded-[14px] overflow-hidden border border-white/[0.08]">
+                    <FriendlyErrorBanner message={wallet.error} onRetry={wallet.refresh} />
+                  </div>
+                ) : null}
 
-              {wallet.fillsPagination ? (
-                <FillsCapWarningBanner pagination={wallet.fillsPagination} />
-              ) : null}
+                {wallet.borrowLendError && !wallet.error ? (
+                  <div className="rounded-[12px] bg-[#1E180D] border border-[#F59E0B]/30 px-5 py-3 text-[12px] text-[#FDE68A]">
+                    Status saldo masih ditandai <strong>belum lengkap</strong> karena{' '}
+                    <code className="num-mono">borrowLendUserState</code> gagal dimuat:{' '}
+                    {wallet.borrowLendError}
+                  </div>
+                ) : null}
 
-              {wallet.isLoading ? (
-                <WalletLoadingSkeleton />
-              ) : wallet.equity ? (
-                <>
-                  {/* ROW 1: 4-Column Welded Ticker Strip */}
-                  <KpiStrip
-                    equity={wallet.equity}
-                    positions={wallet.positions}
-                    totalPerpUPnlUsd={wallet.totalPerpUPnlUsd}
-                    mainPerpUPnlUsd={wallet.mainPerpUPnlUsd}
-                    hip3PerpUPnlUsd={wallet.hip3PerpUPnlUsd}
-                    realizedScope={realizedScope}
-                    onChangeRealizedScope={setRealizedScope}
-                    realizedPnlAll={wallet.realizedPnlAll}
-                    realizedPnlPerp={wallet.realizedPnlPerp}
-                    portfolioPeriod={portfolioPeriod}
-                    onChangePortfolioPeriod={handleChangePortfolioPeriod}
-                    portfolioSummary={activePortfolioSummary}
-                    isBorrowLendLoading={wallet.isBorrowLendLoading}
-                    hideBalances={uiPrefs.hideBalances}
-                  />
+                {wallet.fillsPagination ? (
+                  <div className="rounded-[14px] overflow-hidden border border-white/[0.08]">
+                    <FillsCapWarningBanner pagination={wallet.fillsPagination} />
+                  </div>
+                ) : null}
 
-                  {/* ROW 2: Asymmetric Split 35% (Identitas & Alokasi) : 65% (Grafik PnL Kumulatif) */}
-                  <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,35fr)_minmax(0,65fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.08]">
+                {wallet.isLoading ? (
+                  <div className="rounded-[16px] bg-surface-panel border border-white/[0.075] overflow-hidden">
+                    <WalletLoadingSkeleton />
+                  </div>
+                ) : wallet.equity ? (
+                  <>
                     <WalletHeader
                       address={wallet.address}
                       label={walletLabel}
                       note={activeWalletRecord?.note}
                       tags={activeWalletRecord?.tags}
                       pinned={Boolean(activeWalletRecord?.pinned)}
+                      isMarketMaker={isMarketMakerWallet(activeWalletRecord)}
                       mode={wallet.mode}
                       activeHip3Dexs={wallet.activeHip3Dexs}
                       subAccountCount={subAccountCount}
@@ -741,6 +1527,12 @@ export function App() {
                       hasError={Boolean(wallet.error)}
                       lastUpdatedAt={wallet.lastUpdatedAt}
                       hideBalances={uiPrefs.hideBalances}
+                      isBorrowLendLoading={wallet.isBorrowLendLoading}
+                      backLabel={BACK_LABEL_BY_PAGE[returnPage]}
+                      totalWallets={wallets.length}
+                      onBackToList={handleBackFromWalletDetail}
+                      onPrevWallet={orderedWatchlistAddresses.length > 1 ? handlePrevWallet : undefined}
+                      onNextWallet={orderedWatchlistAddresses.length > 1 ? handleNextWallet : undefined}
                       onTogglePin={() => {
                         if (activeWalletRecord) {
                           void handleTogglePinWithLimitHint(activeWalletRecord);
@@ -754,97 +1546,106 @@ export function App() {
                       onRefresh={wallet.refresh}
                     />
 
-                    {/* Strictly React.memo isolated from live allMids ticks */}
-                    <PnlChart
-                      windowData={activePortfolioWindow}
-                      period={portfolioPeriod}
-                      scope={portfolioScope}
+                    <KpiStrip
+                      equity={wallet.equity}
+                      positions={wallet.positions}
+                      totalPerpUPnlUsd={wallet.totalPerpUPnlUsd}
+                      mainPerpUPnlUsd={wallet.mainPerpUPnlUsd}
+                      hip3PerpUPnlUsd={wallet.hip3PerpUPnlUsd}
+                      realizedScope={realizedScope}
+                      onChangeRealizedScope={setRealizedScope}
+                      realizedPnlAll={wallet.realizedPnlAll}
+                      realizedPnlPerp={wallet.realizedPnlPerp}
+                      portfolioPeriod={portfolioPeriod}
+                      onChangePortfolioPeriod={handleChangePortfolioPeriod}
+                      portfolioSummary={activePortfolioSummary}
+                      isBorrowLendLoading={wallet.isBorrowLendLoading}
                       hideBalances={uiPrefs.hideBalances}
-                      onChangePeriod={handleChangePortfolioPeriod}
-                      onChangeScope={handleChangePortfolioScope}
+                      pnlBasis={watchlistPnlBasis}
                     />
-                  </div>
 
-                  {wallet.isWalletIdle ? (
-                    <WalletIdleEmptyState
-                      label={walletLabel}
-                      address={wallet.address}
-                      accountValueUsd={wallet.equity.accountValueUsd}
+                    {wallet.isWalletIdle ? (
+                      <div className="rounded-[14px] overflow-hidden border border-white/[0.08]">
+                        <WalletIdleEmptyState
+                          label={walletLabel}
+                          address={wallet.address}
+                          accountValueUsd={wallet.equity.accountValueUsd}
+                          hideBalances={uiPrefs.hideBalances}
+                        />
+                      </div>
+                    ) : null}
+
+                    {/* Positions, Spot, Orders, Activity & Sub-Accounts lifted immediately below KPIs (`T5`) */}
+                    <WalletDetailTabs
+                      walletAddress={wallet.address}
+                      activeTab={activePanelTab}
+                      onChangeTab={setActivePanelTab}
+                      positions={wallet.positions}
+                      positionOpenMap={wallet.positionOpenMap}
+                      isOpenTimesLoading={wallet.isOpenTimesLoading}
+                      spotSummary={wallet.equity.spotSummary}
+                      spotLookup={wallet.spotLookup}
+                      allMids={wallet.allMids}
+                      openOrdersTab={wallet.openOrdersTab}
+                      subAccountsTab={wallet.subAccountsTab}
+                      todayFills={wallet.todayFills}
+                      startOfTodayWibMs={wallet.startOfTodayWibMs}
+                      netSpotFlow={wallet.netSpotFlow}
+                      todayTransfers={wallet.todayTransfers}
                       hideBalances={uiPrefs.hideBalances}
+                      onMonitorSubAccount={handleMonitorSubAccount}
+                      onMonitorAddress={(addr) => void handleMonitorAddress(addr)}
+                      onRetryTab={handleRetryDetailTab}
                     />
-                  ) : null}
 
-                  {/* ROW 3: Full-Width Consolidated Tabbed Table Panel */}
-                  <WalletDetailTabs
-                    walletAddress={wallet.address}
-                    activeTab={activePanelTab}
-                    onChangeTab={setActivePanelTab}
-                    positions={wallet.positions}
-                    positionOpenMap={wallet.positionOpenMap}
-                    isOpenTimesLoading={wallet.isOpenTimesLoading}
-                    spotSummary={wallet.equity.spotSummary}
-                    spotLookup={wallet.spotLookup}
-                    allMids={wallet.allMids}
-                    openOrdersTab={wallet.openOrdersTab}
-                    subAccountsTab={wallet.subAccountsTab}
-                    todayFills={wallet.todayFills}
-                    startOfTodayWibMs={wallet.startOfTodayWibMs}
-                    netSpotFlow={wallet.netSpotFlow}
-                    todayTransfers={wallet.todayTransfers}
-                    hideBalances={uiPrefs.hideBalances}
-                    onMonitorSubAccount={handleMonitorSubAccount}
-                    onMonitorAddress={(addr) => void handleMonitorAddress(addr)}
-                    onRetryTab={handleRetryDetailTab}
-                  />
-                </>
-              ) : null}
-            </div>
-          )}
-        </main>
+                    {/* Allocation & Dry Powder + PnL / Equity Curve */}
+                    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,34fr)_minmax(0,66fr)] gap-4">
+                      <WalletAllocationPanel
+                        equity={wallet.equity}
+                        positionCount={wallet.positions.length}
+                        subAccountCount={subAccountCount}
+                        hideBalances={uiPrefs.hideBalances}
+                      />
 
-        {/* RIGHT COLUMN (~28%) — Docked Right Rail (Hero Equity + 2×2 Actions + Watchlist + Prioritas) */}
-        <WatchlistRightRail
-          activeView={activeView}
-          wallets={wallets}
-          snapshots={liveSnapshots}
-          snapshotsByAddress={snapshotsByAddress}
-          selectedAddress={effectiveAddress}
-          activeWalletRecord={activeWalletRecord}
-          activeWalletEquityUsd={activeWalletEquityUsd}
-          activeWalletModeLabel={activeWalletModeLabel}
-          activeWalletUpdatedAt={wallet.lastUpdatedAt}
-          activeWalletIncomplete={activeWalletIncomplete}
-          totalEquityUsd={overviewSnapshotSummary.totalEquityUsd}
-          positionsSyncedCount={overviewSnapshotSummary.positionsSyncedCount}
-          mmWalletCount={overviewSnapshotSummary.mmWalletCount}
-          incompleteBalanceCount={overviewSnapshotSummary.incompleteBalanceCount}
-          isPositionsProvisional={isPositionsProvisional}
-          excludeMarketMakers={excludeMarketMakers}
-          isLeader={realtime.isLeader}
-          hideBalances={uiPrefs.hideBalances}
-          filter={uiPrefs.sidebarFilter as WatchlistFilterMode}
-          sortBy={uiPrefs.sortBy as WatchlistSortMode}
-          mobileDrawerOpen={isMobileDrawerOpen}
-          sweepIntervalMode={sweepIntervalMode}
-          onChangeSweepIntervalMode={handleChangeSweepIntervalMode}
-          onCloseMobileDrawer={handleCloseMobileDrawer}
-          onSelectAddress={handleSelectAddress}
-          onSelectPriorityPosition={handleSelectAddress}
-          onChangeFilter={handleChangeWatchlistFilter}
-          onChangeSort={handleChangeWatchlistSort}
-          onToggleExcludeMarketMakers={handleToggleExcludeMarketMakers}
-          onOpenAddModal={handleOpenAddModal}
-          onOpenEditModal={handleOpenEditModal}
-          onOpenBackupModal={handleOpenBackupModal}
-          onRefreshPrimary={handleRailRefresh}
-          onLoadSeedWallets={handleLoadSeedWalletsClick}
-        />
+                      <PnlChart
+                        windowData={activePortfolioWindow}
+                        period={portfolioPeriod}
+                        scope={portfolioScope}
+                        hideBalances={uiPrefs.hideBalances}
+                        onChangePeriod={handleChangePortfolioPeriod}
+                        onChangeScope={handleChangePortfolioScope}
+                      />
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            )}
+          </main>
+        </div>
       </div>
 
-      {/* Matte Obsidian Modals */}
+      {/* Modals */}
+      <QuickJumpModal
+        open={isQuickJumpOpen}
+        wallets={wallets}
+        snapshotsByAddress={snapshotsByAddress}
+        portfoliosByAddress={portfoliosByAddress}
+        searchableCoins={searchableCoins}
+        pnlBasis={watchlistPnlBasis}
+        hideBalances={uiPrefs.hideBalances}
+        onClose={handleCloseQuickJump}
+        onSelectWallet={(addr) => openWalletDetail(addr, { tab: 'perp' })}
+        onSelectCoin={handleNavigateToConsensus}
+        onOpenAddModal={handleOpenAddModal}
+        onOpenBackupModal={handleOpenBackupModal}
+        onOpenSettingsModal={() => navigateToPage('settings')}
+        onToggleHideBalances={handleToggleHideBalances}
+      />
+
       <AddWalletSmartPasteModal
         open={isAddModalOpen}
         existingAddresses={existingAddresses}
+        existingWallets={existingWalletHints}
         onClose={handleCloseAddModal}
         onAddWallets={handleAddSmartPaste}
       />
@@ -858,19 +1659,21 @@ export function App() {
       />
 
       <BackupJsonModal
-        open={isBackupModalOpen}
+        open={backupModalMode !== null}
+        focusMode={backupModalMode ?? 'both'}
         walletCount={wallets.length}
+        existingAddresses={existingAddresses}
         onClose={handleCloseBackupModal}
         onExportJson={exportJson}
         onImportJson={handleImportJson}
       />
 
-      <MobileBottomNav
-        activeSection={topNavSection}
+      {/* Thumb-friendly Mobile Bottom Nav (< lg) */}
+      <MobilePageBottomNav
+        activePage={activePage}
         walletsCount={wallets.length}
-        highLiqRiskCount={overviewSnapshotSummary.highLiqRiskPositionCount}
-        onSelectSection={handleSelectTopSection}
-        onOpenWatchlist={handleOpenMobileDrawer}
+        highLiqRiskCount={fullOverviewSummary.highLiqRiskPositionCount}
+        onSelectPage={navigateToPage}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

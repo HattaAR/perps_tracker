@@ -423,20 +423,113 @@ function CoinConsensusDrawerContent({
           </div>
 
           {perpData && perpData.totalExposureUsd > 1e-6 ? (
-            <div className="h-[6px] w-full rounded-full bg-surface-elevated overflow-hidden flex gap-[2px]">
-              {perpData.longPct > 0 ? (
-                <div
-                  className="h-full bg-perp-long"
-                  style={{ width: `${perpData.longPct}%` }}
-                />
-              ) : null}
-              {perpData.shortPct > 0 ? (
-                <div
-                  className="h-full bg-perp-short"
-                  style={{ width: `${perpData.shortPct}%` }}
-                />
-              ) : null}
-            </div>
+            <>
+              <div className="h-[6px] w-full rounded-full bg-surface-elevated overflow-hidden flex gap-[2px]">
+                {perpData.longPct > 0 ? (
+                  <div
+                    className="h-full bg-perp-long"
+                    style={{ width: `${perpData.longPct}%` }}
+                  />
+                ) : null}
+                {perpData.shortPct > 0 ? (
+                  <div
+                    className="h-full bg-perp-short"
+                    style={{ width: `${perpData.shortPct}%` }}
+                  />
+                ) : null}
+              </div>
+
+              {/* Compact Weighted Avg Entry (Long vs Short) & Liquidation Cluster Strip (`B1`) */}
+              <div className="grid grid-cols-3 gap-2 rounded-[10px] bg-surface-plot/90 border border-white/[0.06] px-3 py-2 text-[10.5px] num-mono">
+                <div className="min-w-0">
+                  <div className="text-[9.5px] text-text-muted font-sans truncate">
+                    Avg Entry Long
+                  </div>
+                  <div className="text-[11.5px] font-semibold text-perp-long truncate">
+                    {perpData.weightedAvgLongEntryPx !== null
+                      ? formatPrice(perpData.weightedAvgLongEntryPx)
+                      : '—'}
+                  </div>
+                  {perpData.weightedAvgLongEntryPx !== null &&
+                  perpData.markPx !== null &&
+                  perpData.weightedAvgLongEntryPx > 0 ? (
+                    <div
+                      className={`text-[9.5px] ${
+                        perpData.markPx >= perpData.weightedAvgLongEntryPx
+                          ? 'text-perp-long/85'
+                          : 'text-perp-short/85'
+                      }`}
+                    >
+                      {formatPct(
+                        ((perpData.markPx - perpData.weightedAvgLongEntryPx) /
+                          perpData.weightedAvgLongEntryPx) *
+                          100,
+                        true,
+                      )}{' '}
+                      vs Mark
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="min-w-0 text-center">
+                  <div className="text-[9.5px] text-text-muted font-sans truncate">
+                    Avg Entry Short
+                  </div>
+                  <div className="text-[11.5px] font-semibold text-perp-short truncate">
+                    {perpData.weightedAvgShortEntryPx !== null
+                      ? formatPrice(perpData.weightedAvgShortEntryPx)
+                      : '—'}
+                  </div>
+                  {perpData.weightedAvgShortEntryPx !== null &&
+                  perpData.markPx !== null &&
+                  perpData.weightedAvgShortEntryPx > 0 ? (
+                    <div
+                      className={`text-[9.5px] ${
+                        perpData.markPx <= perpData.weightedAvgShortEntryPx
+                          ? 'text-perp-long/85'
+                          : 'text-perp-short/85'
+                      }`}
+                    >
+                      {formatPct(
+                        ((perpData.weightedAvgShortEntryPx - perpData.markPx) /
+                          perpData.weightedAvgShortEntryPx) *
+                          100,
+                        true,
+                      )}{' '}
+                      vs Mark
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="min-w-0 text-right">
+                  <div className="text-[9.5px] text-text-muted font-sans truncate">
+                    Terancam Liq (&lt;10%)
+                  </div>
+                  <div
+                    className={`text-[11.5px] font-semibold truncate ${
+                      perpData.atRiskHighUsd > 0
+                        ? 'text-perp-short'
+                        : perpData.atRiskMedUsd > 0
+                          ? 'text-risk-med'
+                          : 'text-text-muted'
+                    }`}
+                  >
+                    {perpData.atRiskHighUsd + perpData.atRiskMedUsd > 0
+                      ? formatCompactUsd(perpData.atRiskHighUsd + perpData.atRiskMedUsd, {
+                          hideBalances,
+                        })
+                      : 'Aman'}
+                  </div>
+                  {perpData.atRiskCount > 0 ? (
+                    <div className="text-[9.5px] text-text-muted">
+                      {perpData.atRiskHighUsd > 0
+                        ? `<5%: ${formatCompactUsd(perpData.atRiskHighUsd, { hideBalances })}`
+                        : `${perpData.atRiskCount} posisi Med`}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </>
           ) : null}
         </div>
 

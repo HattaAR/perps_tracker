@@ -13,10 +13,15 @@ import {
   type WatchlistImportMode,
   type WatchlistImportResult,
 } from '../services/watchlistBackup';
+import type {
+  WatchlistPnlBasis,
+  WatchlistPnlFilter,
+} from '../domain/watchlistAggregation';
 import type { SweepIntervalMode } from '../services/sweepEngine';
 
 export type WatchlistSidebarFilter = 'ALL' | 'PINNED' | 'PERP' | 'SPOT';
-export type WatchlistSortKey = 'accountValue' | 'uPnl' | 'lastActive' | 'addedAt';
+export type WatchlistSortKey = 'accountValue' | 'uPnl' | 'marginUsed' | 'lastActive' | 'addedAt';
+export type WatchlistSortDirection = 'desc' | 'asc';
 export type WatchlistMarketFilter = 'ALL' | 'PERP' | 'SPOT';
 export type WatchlistPortfolioPeriod = 'day' | 'week' | 'month' | 'allTime';
 
@@ -26,10 +31,20 @@ export interface WatchlistUiPrefs {
   minNotionalUsd: number;
   marketFilter: WatchlistMarketFilter;
   sidebarFilter: WatchlistSidebarFilter;
+  watchlistMinEquityUsd: number;
+  watchlistPnlFilter: WatchlistPnlFilter;
+  watchlistPnlBasis: WatchlistPnlBasis;
   sortBy: WatchlistSortKey;
+  watchlistSortDirection: WatchlistSortDirection;
   portfolioPeriod: WatchlistPortfolioPeriod;
   sweepIntervalMode: SweepIntervalMode;
   soundEnabled: boolean;
+  /** Persisted Market Maker exclusion preference (defaults to true for existing storage). */
+  excludeMarketMakers?: boolean;
+  /** Persisted default Mega Whale equity threshold in USD (defaults to $10M). */
+  whaleThresholdUsd?: number;
+  /** Persisted default Activity Feed minimum notional in USD (defaults to $10K). */
+  feedMinNotionalUsd?: number;
 }
 
 export interface WatchlistStoreState {
@@ -127,10 +142,17 @@ export const DEFAULT_UI_PREFS: WatchlistUiPrefs = {
   minNotionalUsd: 1000,
   marketFilter: 'ALL',
   sidebarFilter: 'ALL',
+  watchlistMinEquityUsd: 0,
+  watchlistPnlFilter: 'ALL',
+  watchlistPnlBasis: 'activeUPnl',
   sortBy: 'accountValue',
+  watchlistSortDirection: 'desc',
   portfolioPeriod: 'month',
   sweepIntervalMode: '2m',
   soundEnabled: false,
+  excludeMarketMakers: true,
+  whaleThresholdUsd: 10_000_000,
+  feedMinNotionalUsd: 10_000,
 };
 
 const memoryFallbackMap = new Map<string, string>();
@@ -187,7 +209,7 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
 
       addWallets: async (entries, db = trackerDb) => {
         const current = get().wallets;
-        const existingSet = new Set(current.map((w) => w.address));
+        const existingSet = new Set(current.map((w) => normalizeWalletAddress(w.address)));
         let nextSortOrder =
           current.length > 0 ? Math.max(...current.map((w) => w.sortOrder)) + 1 : 0;
         const now = Date.now();
@@ -280,11 +302,16 @@ export const useWatchlistStore = create<WatchlistStoreState>()(
       exportJson: () => serializeWatchlistExportJson(get().wallets),
 
       importJson: async (rawJson, mode, db = trackerDb) => {
-        // Ensure Dexie reflects current wallets before merging
+        // Ensure Dexie reflects current wallets (normalized lowercase) before merging
         if (mode === 'merge') {
           const dbCount = await db.wallets.count();
           if (dbCount === 0 && get().wallets.length > 0) {
-            await db.wallets.bulkPut(get().wallets);
+            await db.wallets.bulkPut(
+              get().wallets.map((w) => ({
+                ...w,
+                address: normalizeWalletAddress(w.address),
+              })),
+            );
           }
         }
 

@@ -16,7 +16,10 @@ import type { SweepWorkerCommand, SweepWorkerEvent } from '../workers/sweepWorke
 export interface SweepWorkerClientOptions {
   intervalMode?: SweepIntervalMode;
   onProgress?: (progress: BackgroundSyncProgress) => void;
-  onCacheUpdated?: (detail: { address: string; kind: 'snapshot' | 'fills' | 'ledger' }) => void;
+  onCacheUpdated?: (detail: {
+    address: string;
+    kind: 'snapshot' | 'fills' | 'ledger' | 'portfolio';
+  }) => void;
   onPruned?: (result: WibCleanupResult) => void;
   on429Backoff?: (backoffUntilMs: number) => void;
   onError?: (message: string) => void;
@@ -36,7 +39,7 @@ export class SweepWorkerClient {
   private readonly onProgress?: (progress: BackgroundSyncProgress) => void;
   private readonly onCacheUpdated?: (detail: {
     address: string;
-    kind: 'snapshot' | 'fills' | 'ledger';
+    kind: 'snapshot' | 'fills' | 'ledger' | 'portfolio';
   }) => void;
   private readonly onPruned?: (result: WibCleanupResult) => void;
   private readonly on429Backoff?: (backoffUntilMs: number) => void;
@@ -217,6 +220,26 @@ export class SweepWorkerClient {
         this.fallbackPriorityAbort = null;
       }
       void this.drainFallbackPriorityQueue();
+    }
+  }
+
+  syncPortfolios(options: { force?: boolean; addresses?: readonly string[] } = {}): void {
+    if (!this.started) return;
+    const addresses = options.addresses
+      ? options.addresses.map((a) => normalizeWalletAddress(a)).filter(Boolean)
+      : undefined;
+
+    if (this.worker) {
+      this.postToWorker({
+        type: 'SYNC_PORTFOLIOS',
+        force: options.force,
+        addresses,
+      });
+    } else if (this.fallbackEngine) {
+      void this.fallbackEngine.syncWatchlistPortfolios({
+        force: options.force,
+        addresses,
+      });
     }
   }
 

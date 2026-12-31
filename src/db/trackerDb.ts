@@ -493,3 +493,89 @@ export async function ensureWibDayRollover(
 
   return pruneStaleDailyData(todayKeyWib, db, nowMs);
 }
+
+export interface DailyCacheStats {
+  snapshotsCount: number;
+  fillsCount: number;
+  ledgerCount: number;
+  portfoliosCount: number;
+}
+
+/**
+ * Reads row counts of temporary market/daily cache tables in IndexedDB.
+ * Strictly read-only; never reads or modifies `wallets`.
+ */
+export async function getDailyCacheStats(
+  db: TrackerDatabase = trackerDb,
+): Promise<DailyCacheStats> {
+  const [snapshotsCount, fillsCount, ledgerCount, portfoliosCount] = await Promise.all([
+    db.walletSnapshots.count(),
+    db.fillsToday.count(),
+    db.ledgerToday.count(),
+    db.portfolioCache.count(),
+  ]);
+  return { snapshotsCount, fillsCount, ledgerCount, portfoliosCount };
+}
+
+export interface ClearDailyCacheResult {
+  clearedSnapshots: number;
+  clearedFills: number;
+  clearedLedger: number;
+  clearedPortfolios: number;
+  clearedOpenTimes: number;
+}
+
+/**
+ * Safely clears ONLY temporary market/daily cache tables (`walletSnapshots`, `fillsToday`,
+ * `ledgerToday`, `portfolioCache`, `positionOpenTimes`, `appMeta`).
+ *
+ * SAFETY INVARIANT: `db.wallets` (user watchlist, labels, notes, tags, pinned stars) is
+ * NEVER included in this transaction and can NEVER be touched or deleted here.
+ */
+export async function clearDailyMarketCache(
+  db: TrackerDatabase = trackerDb,
+): Promise<ClearDailyCacheResult> {
+  return db.transaction(
+    'rw',
+    [
+      db.walletSnapshots,
+      db.fillsToday,
+      db.ledgerToday,
+      db.portfolioCache,
+      db.positionOpenTimes,
+      db.appMeta,
+    ],
+    async () => {
+      const [
+        clearedSnapshots,
+        clearedFills,
+        clearedLedger,
+        clearedPortfolios,
+        clearedOpenTimes,
+      ] = await Promise.all([
+        db.walletSnapshots.count(),
+        db.fillsToday.count(),
+        db.ledgerToday.count(),
+        db.portfolioCache.count(),
+        db.positionOpenTimes.count(),
+      ]);
+
+      await Promise.all([
+        db.walletSnapshots.clear(),
+        db.fillsToday.clear(),
+        db.ledgerToday.clear(),
+        db.portfolioCache.clear(),
+        db.positionOpenTimes.clear(),
+        db.appMeta.clear(),
+      ]);
+
+      return {
+        clearedSnapshots,
+        clearedFills,
+        clearedLedger,
+        clearedPortfolios,
+        clearedOpenTimes,
+      };
+    },
+  );
+}

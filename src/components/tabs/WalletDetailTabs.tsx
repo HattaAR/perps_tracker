@@ -13,7 +13,7 @@ import type { OpenOrder, SubAccount, VaultEquity } from '../../schemas/hyperliqu
 import type { DetailTabId, LazyTabState } from '../../hooks/useSingleWalletData';
 import { TodayFillsPanel } from '../activity/TodayFillsPanel';
 import { TodayTransfersPanel } from '../activity/TodayTransfersPanel';
-import { SegmentedControl, type SegmentedOption } from '../ui/Primitives';
+import { NestedCard, SegmentedControl, type SegmentedOption } from '../ui/Primitives';
 import { OpenOrdersTable, type OrderMarketFilter } from './OpenOrdersTable';
 import { PerpPositionsTable } from './PerpPositionsTable';
 import { SpotBalancesTable } from './SpotBalancesTable';
@@ -57,9 +57,8 @@ const ACTIVITY_SUB_OPTIONS: readonly SegmentedOption<ActivitySubView>[] = [
 ];
 
 /**
- * Row 3 of Detail Wallet Left Column — Full-Width Consolidated Tabbed Table Panel.
- * Houses all 5 wallet detail sections in ONE unified bento frame:
- * `Perp Positions` | `Spot Balances` | `Open Orders` | `Transaksi & Transfer Hari Ini` | `Sub-Accounts`
+ * Consolidated Tabbed Nested Card for Detail Wallet (`F4`):
+ * `Posisi Perp` | `Saldo Spot` | `Open Orders` | `Transaksi` | `Sub-Akun & Vault`
  */
 export const WalletDetailTabs = memo(function WalletDetailTabs({
   walletAddress,
@@ -90,11 +89,11 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
     : 0;
   const ordersCount =
     openOrdersTab.status === 'loaded' ? openOrdersTab.data.length : null;
+  const activityCount = todayFills.length + todayTransfers.length;
   const subVaultCount =
     subAccountsTab.status === 'loaded'
       ? subAccountsTab.data.subAccounts.length + subAccountsTab.data.vaults.length
       : null;
-  const activityCount = todayFills.length + todayTransfers.length;
 
   const tabs: ReadonlyArray<{
     id: WalletPanelTabId;
@@ -102,30 +101,43 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
     mobileLabel: string;
     count: number | null;
   }> = [
-    { id: 'perp', label: 'Perp Positions', mobileLabel: 'Perp', count: positions.length },
-    { id: 'spot', label: 'Spot Balances', mobileLabel: 'Spot', count: spotCount },
+    { id: 'perp', label: 'Posisi Perp', mobileLabel: 'Perp', count: positions.length },
+    { id: 'spot', label: 'Saldo Spot', mobileLabel: 'Spot', count: spotCount },
     { id: 'orders', label: 'Open Orders', mobileLabel: 'Orders', count: ordersCount },
+    { id: 'activity', label: 'Transaksi', mobileLabel: 'Transaksi', count: activityCount },
     {
-      id: 'activity',
-      label: 'Transaksi & Transfer Hari Ini',
-      mobileLabel: 'Aktivitas',
-      count: activityCount,
+      id: 'subaccounts',
+      label: 'Sub-Akun & Vault',
+      mobileLabel: 'Sub-Akun',
+      count: subVaultCount,
     },
-    { id: 'subaccounts', label: 'Sub-Accounts', mobileLabel: 'Sub-Akun', count: subVaultCount },
   ];
 
   return (
-    <section
-      aria-label="Panel Detail Posisi, Saldo, Order dan Aktivitas"
-      className="flex flex-col min-w-0"
+    <NestedCard
+      microHeader="POSISI, SALDO & AKTIVITAS WALLET"
+      icon={<Layers className="w-3.5 h-3.5" aria-hidden="true" />}
+      ariaLabel="Panel Detail Posisi, Saldo, Order, Transaksi, dan Sub-Akun"
+      headerRight={
+        <span className="hidden sm:inline text-[10.5px] text-text-muted num-mono">
+          {activeTab === 'perp'
+            ? 'Mark = posVal / |szi| · Live Est.'
+            : activeTab === 'spot'
+              ? 'spotMeta · Estimasi via allMids'
+              : activeTab === 'subaccounts'
+                ? 'Sub-Accounts & Vault Equities'
+                : 'Read-Only'}
+        </span>
+      }
+      innerClassName="p-0 overflow-hidden flex flex-col"
     >
-      {/* Inline Header with Tabs + Contextual Right Filter */}
-      <div className="px-3 sm:px-5 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-        <div className="flex items-center gap-3 w-full sm:w-auto min-w-0 max-w-full overflow-x-auto no-scrollbar">
-          <span className="hidden sm:flex w-8 h-8 rounded-[7px] bg-surface-elevated border border-border-default items-center justify-center shrink-0">
-            <Layers className="w-4 h-4 text-accent-brand" aria-hidden="true" />
-          </span>
-          <div role="tablist" className="flex items-center gap-1 rounded-[7px] bg-surface-input border border-border-default p-0.5 shrink-0">
+      {/* Tab Strip + Contextual Right Filter */}
+      <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5 bg-surface-plot/50">
+        <div className="w-full sm:w-auto min-w-0 max-w-full overflow-x-auto no-scrollbar">
+          <div
+            role="tablist"
+            className="inline-flex items-center gap-1 rounded-[10px] bg-surface-input border border-border-default p-1 shrink-0"
+          >
             {tabs.map((tab) => {
               const isActive = tab.id === activeTab;
               return (
@@ -135,9 +147,9 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
                   type="button"
                   aria-selected={isActive}
                   onClick={() => onChangeTab(tab.id)}
-                  className={`h-[36px] sm:h-[28px] px-3 sm:px-2.5 rounded-[5px] inline-flex items-center gap-1.5 text-[12px] sm:text-[11.5px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`h-[40px] sm:h-[28px] px-3.5 sm:px-2.5 rounded-[8px] sm:rounded-[7px] inline-flex items-center gap-1.5 text-[12.5px] sm:text-[11.5px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
-                      ? 'bg-surface-elevated text-text-primary font-semibold border border-border-default'
+                      ? 'bg-surface-elevated text-text-primary font-semibold border border-white/[0.14]'
                       : 'text-text-muted hover:text-text-primary border border-transparent'
                   }`}
                 >
@@ -146,7 +158,7 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
                   {tab.count !== null ? (
                     <span
                       className={`num-mono text-[10.5px] ${
-                        isActive ? 'text-accent-brand font-semibold' : 'text-text-dim'
+                        isActive ? 'text-accent-blue font-semibold' : 'text-text-dim'
                       }`}
                     >
                       {tab.count}
@@ -158,7 +170,6 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
           </div>
         </div>
 
-        {/* Contextual Right Controls */}
         <div className="flex items-center gap-2 text-[11px] text-text-muted">
           {activeTab === 'orders' ? (
             <SegmentedControl
@@ -177,17 +188,7 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
               size="xs"
               accentActive
             />
-          ) : activeTab === 'perp' ? (
-            <span className="hidden sm:inline num-mono">Mark = posVal / |szi| · Live Est.</span>
-          ) : activeTab === 'spot' ? (
-            <span className="hidden sm:inline">spotMeta · Estimasi via allMids</span>
-          ) : (
-            <span className="hidden sm:inline">
-              {subAccountsTab.status === 'loaded'
-                ? `${subAccountsTab.data.subAccounts.length} sub · ${subAccountsTab.data.vaults.length} vault`
-                : 'Lazy-loaded'}
-            </span>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -219,7 +220,7 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
           <div
             className={
               activitySubView === 'both'
-                ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.08]'
+                ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] divide-y xl:divide-y-0 xl:divide-x divide-white/[0.06]'
                 : ''
             }
           >
@@ -235,7 +236,7 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
               />
             ) : null}
             {activitySubView !== 'fills' ? (
-              <div id="today-transfers-panel" className="scroll-mt-16">
+              <div id="today-transfers-panel" className="scroll-mt-20">
                 <TodayTransfersPanel
                   transfers={todayTransfers}
                   hideBalances={hideBalances}
@@ -255,6 +256,6 @@ export const WalletDetailTabs = memo(function WalletDetailTabs({
           />
         )}
       </div>
-    </section>
+    </NestedCard>
   );
 });

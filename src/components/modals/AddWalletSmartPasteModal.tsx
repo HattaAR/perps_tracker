@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Plus, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Plus, ShieldCheck, X } from 'lucide-react';
 import {
   parseSmartPasteInput,
   type SmartPasteSource,
@@ -7,9 +7,15 @@ import {
 import { shortenAddress } from '../../utils/format';
 import { Button } from '../ui/Primitives';
 
+interface ExistingWalletHint {
+  address: string;
+  label: string;
+}
+
 interface AddWalletSmartPasteModalProps {
   open: boolean;
   existingAddresses: readonly string[];
+  existingWallets?: readonly ExistingWalletHint[];
   onClose: () => void;
   onAddWallets: (
     entries: ReadonlyArray<{ address: string; label?: string }>,
@@ -29,6 +35,7 @@ const SOURCE_LABELS: Record<SmartPasteSource, string> = {
 export const AddWalletSmartPasteModal = memo(function AddWalletSmartPasteModal({
   open,
   existingAddresses,
+  existingWallets,
   onClose,
   onAddWallets,
 }: AddWalletSmartPasteModalProps) {
@@ -50,23 +57,74 @@ export const AddWalletSmartPasteModal = memo(function AddWalletSmartPasteModal({
     };
   }, [open, onClose]);
 
+  const normalizedExistingSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const addr of existingAddresses) {
+      set.add(addr.trim().toLowerCase());
+    }
+    if (existingWallets) {
+      for (const w of existingWallets) {
+        set.add(w.address.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [existingAddresses, existingWallets]);
+
+  const existingLabelByAddress = useMemo(() => {
+    const map = new Map<string, string>();
+    if (existingWallets) {
+      for (const w of existingWallets) {
+        map.set(w.address.trim().toLowerCase(), w.label);
+      }
+    }
+    return map;
+  }, [existingWallets]);
+
   const parsed = useMemo(
-    () => (open ? parseSmartPasteInput(rawText, existingAddresses) : parseSmartPasteInput('', [])),
-    [open, rawText, existingAddresses],
+    () =>
+      open
+        ? parseSmartPasteInput(rawText, normalizedExistingSet)
+        : parseSmartPasteInput('', []),
+    [open, rawText, normalizedExistingSet],
   );
 
   if (!open) return null;
 
+  const duplicateInWatchlist = parsed.duplicates.filter(
+    (d) => d.reason === 'already_in_watchlist',
+  );
+  const duplicateInPaste = parsed.duplicates.filter(
+    (d) => d.reason === 'duplicate_in_input',
+  );
+  const allDuplicatesOnly =
+    parsed.validNew.length === 0 &&
+    parsed.duplicates.length > 0 &&
+    parsed.invalidLines.length === 0 &&
+    parsed.entityLinks.length === 0;
+
   const handleSave = async () => {
     if (parsed.validNew.length === 0 || isSaving) return;
+
+    // Defensive case-insensitive anti-duplicate guard before submission
+    const seen = new Set<string>();
+    const uniqueToSubmit: Array<{ address: string; label?: string }> = [];
+    for (const item of parsed.validNew) {
+      const normalized = item.address.trim().toLowerCase();
+      if (normalizedExistingSet.has(normalized) || seen.has(normalized)) {
+        continue;
+      }
+      seen.add(normalized);
+      uniqueToSubmit.push({
+        address: normalized,
+        label: labelOverrides[item.address]?.trim() || undefined,
+      });
+    }
+
+    if (uniqueToSubmit.length === 0) return;
+
     setIsSaving(true);
     try {
-      await onAddWallets(
-        parsed.validNew.map((item) => ({
-          address: item.address,
-          label: labelOverrides[item.address]?.trim() || undefined,
-        })),
-      );
+      await onAddWallets(uniqueToSubmit);
       setRawText('');
       setLabelOverrides({});
       onClose();
@@ -85,10 +143,10 @@ export const AddWalletSmartPasteModal = memo(function AddWalletSmartPasteModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-[640px] rounded-t-[14px] sm:rounded-[10px] bg-surface-panel border-t sm:border border-white/[0.12] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]"
+        className="w-full sm:max-w-[640px] rounded-t-[16px] sm:rounded-[14px] bg-surface-panel border-t sm:border border-white/[0.1] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-rail shrink-0" aria-hidden="true">
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-rail shrink-0" aria-hidden="true">
           <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
         </div>
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-rail border-b border-white/[0.08] flex items-start justify-between gap-3 shrink-0">
@@ -99,7 +157,7 @@ export const AddWalletSmartPasteModal = memo(function AddWalletSmartPasteModal({
             </h2>
             <p className="text-[12px] text-text-secondary">
               Tempel satu atau banyak alamat 0x... atau tautan Hyperdash, Hypurrscan, Arkham, &amp;
-              Explorer sekaligus.
+              Explorer. Duplikat dicegah otomatis tanpa membedakan huruf besar/kecil.
             </p>
           </div>
           <Button
@@ -135,11 +193,11 @@ export const AddWalletSmartPasteModal = memo(function AddWalletSmartPasteModal({
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
               <div className="flex flex-wrap items-center gap-2 num-mono">
                 <span className="inline-flex items-center gap-1.5 text-perp-long font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-perp-long" aria-hidden="true" />
-                  {parsed.validNew.length} alamat valid
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{parsed.validNew.length} alamat valid</span>
                 </span>
                 {parsed.duplicates.length > 0 ? (
-                  <span className="text-text-muted">
+                  <span className="text-risk-med font-medium">
                     · {parsed.duplicates.length} duplikat dilewati
                   </span>
                 ) : null}
@@ -183,11 +241,64 @@ export const AddWalletSmartPasteModal = memo(function AddWalletSmartPasteModal({
                         [entry.address]: e.target.value,
                       }))
                     }
-                    placeholder={`Label opsional (Whale #${existingAddresses.length + idx + 1})`}
+                    placeholder={`Label opsional (Whale #${normalizedExistingSet.size + idx + 1})`}
                     className="w-full sm:w-[215px] h-[40px] sm:h-[30px] rounded-[6px] bg-surface-input border border-border-default focus:border-accent-brand-border px-2.5 text-[16px] sm:text-[11.5px] text-text-primary placeholder:text-text-muted sm:text-right sm:focus:text-left transition-colors"
                   />
                 </div>
               ))}
+            </div>
+          ) : null}
+
+          {/* Anti-Duplicate Notice Panel */}
+          {parsed.duplicates.length > 0 ? (
+            <div
+              role="status"
+              data-testid="add-wallet-duplicate-notice"
+              className="rounded-[7px] bg-[#17130C] border border-[#E5A93B]/30 px-3.5 py-3 flex items-start gap-2.5"
+            >
+              <ShieldCheck
+                className="w-4 h-4 text-risk-med shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <div className="text-[12px] font-semibold text-[#FDE68A]">
+                  {allDuplicatesOnly
+                    ? 'Semua alamat sudah terdaftar — penambahan duplikat dicegah'
+                    : `${parsed.duplicates.length} alamat duplikat dilewati otomatis`}
+                </div>
+                <p className="text-[11.5px] leading-[1.45] text-[#C7B27C]">
+                  {duplicateInWatchlist.length > 0
+                    ? `${duplicateInWatchlist.length} sudah ada di Watchlist`
+                    : ''}
+                  {duplicateInWatchlist.length > 0 && duplicateInPaste.length > 0 ? ' · ' : ''}
+                  {duplicateInPaste.length > 0
+                    ? `${duplicateInPaste.length} ganda di teks input`
+                    : ''}
+                  . Pengecekan bersifat case-insensitive.
+                </p>
+                <ul className="space-y-0.5 text-[11px] text-[#E8D5A3] num-mono">
+                  {parsed.duplicates.slice(0, 4).map((dup, i) => {
+                    const existingLabel = existingLabelByAddress.get(dup.address);
+                    return (
+                      <li key={`${dup.address}:${dup.lineNumber}:${i}`} className="truncate">
+                        • {shortenAddress(dup.address, 8, 6)}{' '}
+                        <span className="font-sans text-[#C7B27C]">
+                          {dup.reason === 'already_in_watchlist'
+                            ? existingLabel
+                              ? `— sudah ada (${existingLabel})`
+                              : '— sudah ada di Watchlist'
+                            : '— ganda pada input'}
+                        </span>
+                      </li>
+                    );
+                  })}
+                  {parsed.duplicates.length > 4 ? (
+                    <li className="font-sans text-[#C7B27C]">
+                      ...dan {parsed.duplicates.length - 4} duplikat lainnya
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
             </div>
           ) : null}
 

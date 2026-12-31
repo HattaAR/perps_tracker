@@ -83,6 +83,8 @@ export interface AccountEquityResult {
   accountValueUsd: number;
   mainPerpAccountValueUsd: number;
   hip3PerpAccountValueUsd: number;
+  /** Free withdrawable Perp margin reported by Hyperliquid `clearinghouseState.withdrawable`. */
+  withdrawableUsd?: number | null;
   spotTotalUsd: number;
   spotStableUsd: number;
   spotNonStableUsd: number;
@@ -288,9 +290,32 @@ export function calculateAccountEquity(input: AccountEquityInput): AccountEquity
 
   const mainPerpAccountValueUsd = toFiniteNumber(mainClearinghouse.marginSummary.accountValue);
   let hip3PerpAccountValueUsd = 0;
+  let withdrawableTotal = 0;
+  let hasWithdrawable = false;
+
+  if (
+    mainClearinghouse.withdrawable !== undefined &&
+    mainClearinghouse.withdrawable !== null &&
+    mainClearinghouse.withdrawable !== ''
+  ) {
+    const parsed = Number(mainClearinghouse.withdrawable);
+    if (Number.isFinite(parsed)) {
+      withdrawableTotal += Math.max(0, parsed);
+      hasWithdrawable = true;
+    }
+  }
+
   for (const ch of Object.values(hip3Clearinghouses)) {
     hip3PerpAccountValueUsd += toFiniteNumber(ch.marginSummary.accountValue);
+    if (ch.withdrawable !== undefined && ch.withdrawable !== null && ch.withdrawable !== '') {
+      const parsed = Number(ch.withdrawable);
+      if (Number.isFinite(parsed)) {
+        withdrawableTotal += Math.max(0, parsed);
+        hasWithdrawable = true;
+      }
+    }
   }
+  const withdrawableUsd = hasWithdrawable ? withdrawableTotal : null;
 
   const spotSummary = calculateSpotBalances(spotState, spotLookup, allMids);
   const borrowLendSummary = calculateNetBorrowLendUsd(borrowLendState, spotLookup, allMids);
@@ -335,6 +360,7 @@ export function calculateAccountEquity(input: AccountEquityInput): AccountEquity
     accountValueUsd,
     mainPerpAccountValueUsd,
     hip3PerpAccountValueUsd,
+    withdrawableUsd,
     spotTotalUsd: spotSummary.spotTotalUsd,
     spotStableUsd: spotSummary.spotStableUsd,
     spotNonStableUsd: spotSummary.spotNonStableUsd,

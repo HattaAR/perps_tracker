@@ -14,6 +14,7 @@ export type SweepWorkerCommand =
   | { type: 'FORCE_REFRESH_ALL' }
   | { type: 'STOP_SWEEP' }
   | { type: 'SYNC_WALLET_NOW'; addresses: string[] }
+  | { type: 'SYNC_PORTFOLIOS'; force?: boolean; addresses?: string[] }
   | { type: 'UPDATE_CONFIG'; intervalMode: SweepIntervalMode }
   | { type: 'SET_ACTIVE_WALLET'; address: string | null }
   | { type: 'SET_PAUSED'; paused: boolean }
@@ -27,7 +28,7 @@ export type SweepWorkerEvent =
   | { type: 'PROGRESS'; progress: BackgroundSyncProgress }
   | {
       type: 'CACHE_UPDATED';
-      detail: { address: string; kind: 'snapshot' | 'fills' | 'ledger' };
+      detail: { address: string; kind: 'snapshot' | 'fills' | 'ledger' | 'portfolio' };
     }
   | { type: 'PRUNED'; result: WibCleanupResult }
   | { type: 'BACKOFF_429'; backoffUntilMs: number }

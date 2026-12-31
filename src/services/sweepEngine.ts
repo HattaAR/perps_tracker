@@ -88,6 +88,16 @@ export const PROGRESS_EMIT_THROTTLE_MS = 180;
 /** Auto-prune inactive HIP-3 DEXes with 0 open positions & 0 fills for 14 days (tech-spec 5.2). */
 export const HIP3_INACTIVE_PRUNE_MS = 14 * 24 * 60 * 60 * 1000;
 
+/**
+ * Watchlist-wide `portfolio` cache TTL (`10 minutes`) so heavy `portfolio` requests
+ * (20w each) are NEVER spammed on every 1m/2m sweep — refreshed only when missing,
+ * expired (>10m), or explicitly force-refreshed by the user.
+ */
+export const WATCHLIST_PORTFOLIO_CACHE_TTL_MS = 10 * 60 * 1000;
+
+/** Polite delay between consecutive `portfolio` REST calls on top of Lane 1A (250 w/mnt). */
+export const PORTFOLIO_REQUEST_PACING_MS = 350;
+
 export type SweepIntervalMode = '1m' | '2m' | '5m' | 'manual';
 
 export const DEFAULT_SWEEP_INTERVAL_MODE: SweepIntervalMode = '2m';
@@ -428,7 +438,10 @@ export interface BackgroundSyncEngineOptions {
   setTimerFn?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimerFn?: (handle: ReturnType<typeof setTimeout>) => void;
   onProgress?: (progress: BackgroundSyncProgress) => void;
-  onCacheUpdated?: (detail: { address: string; kind: 'snapshot' | 'fills' | 'ledger' }) => void;
+  onCacheUpdated?: (detail: {
+    address: string;
+    kind: 'snapshot' | 'fills' | 'ledger' | 'portfolio';
+  }) => void;
   onPruned?: (result: WibCleanupResult) => void;
 }
 
@@ -466,7 +479,7 @@ export class BackgroundSyncEngine {
   private readonly onProgress?: (progress: BackgroundSyncProgress) => void;
   private readonly onCacheUpdated?: (detail: {
     address: string;
-    kind: 'snapshot' | 'fills' | 'ledger';
+    kind: 'snapshot' | 'fills' | 'ledger' | 'portfolio';
   }) => void;
   private readonly onPruned?: (result: WibCleanupResult) => void;
 
@@ -489,6 +502,9 @@ export class BackgroundSyncEngine {
   private activeCycleAbort: AbortController | null = null;
   private cycleInFlight: Promise<BackgroundSyncProgress> | null = null;
   private cycleSeq = 0;
+  private portfolioAbort: AbortController | null = null;
+  private portfolioSyncInFlight: Promise<{ fetched: number; skippedCached: number }> | null = null;
+  private portfolioSyncSeq = 0;
   private lastProgressEmitAt = 0;
   private progress: BackgroundSyncProgress;
 
@@ -690,6 +706,11 @@ export class BackgroundSyncEngine {
       this.activeCycleAbort = null;
     }
     this.cycleInFlight = null;
+    if (this.portfolioAbort) {
+      this.portfolioAbort.abort();
+      this.portfolioAbort = null;
+    }
+    this.portfolioSyncInFlight = null;
     this.queue.clearPending('background');
     this.queue.clearPending('ledger');
     this.queue.clearPending('fills');
@@ -790,6 +811,156 @@ export class BackgroundSyncEngine {
     }
 
     return { synced };
+  }
+
+  /**
+   * Throttled, cache-first sync of Hyperliquid `portfolio` (`week` / `month` / `allTime` PnL)
+   * across Watchlist wallets into existing Dexie `portfolioCache`:
+   * - Skips wallets whose `portfolioCache` record is fresher than `ttlMs` (default 10m) unless `force: true`.
+   * - Runs sequentially (`concurrency = 1`) on Lane 1A (`background`, 250 w/mnt) with polite pacing
+   *   so Hyperliquid IP rate limits (`1,200 w/mnt`) are strictly respected.
+   * - Prioritizes Pinned wallets first so starred whales populate fastest.
+   */
+  syncWatchlistPortfolios(
+    options: {
+      force?: boolean;
+      addresses?: readonly string[];
+      ttlMs?: number;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<{ fetched: number; skippedCached: number }> {
+    const force = Boolean(options.force);
+    const ttlMs = options.ttlMs ?? WATCHLIST_PORTFOLIO_CACHE_TTL_MS;
+
+    if (this.portfolioSyncInFlight) {
+      if (!force && (!options.addresses || options.addresses.length === 0)) {
+        return this.portfolioSyncInFlight;
+      }
+      this.portfolioAbort?.abort();
+      this.portfolioAbort = null;
+      this.portfolioSyncInFlight = null;
+    }
+
+    const mySeq = ++this.portfolioSyncSeq;
+    const abortCtrl = new AbortController();
+    this.portfolioAbort = abortCtrl;
+
+    let detachExternal: (() => void) | null = null;
+    if (options.signal) {
+      if (options.signal.aborted) {
+        abortCtrl.abort();
+      } else {
+        const onExtAbort = () => abortCtrl.abort();
+        options.signal.addEventListener('abort', onExtAbort, { once: true });
+        detachExternal = () => options.signal?.removeEventListener('abort', onExtAbort);
+      }
+    }
+
+    const run = async (): Promise<{ fetched: number; skippedCached: number }> => {
+      const sig = abortCtrl.signal;
+      let fetched = 0;
+      let skippedCached = 0;
+
+      if (typeof this.dataService.getPortfolio !== 'function') {
+        return { fetched, skippedCached };
+      }
+
+      try {
+        const allWallets = await this.db.wallets.orderBy('sortOrder').toArray();
+        if (sig.aborted || this.portfolioSyncSeq !== mySeq) {
+          return { fetched, skippedCached };
+        }
+
+        const explicitSet =
+          options.addresses && options.addresses.length > 0
+            ? new Set(options.addresses.map((a) => normalizeWalletAddress(a)).filter(Boolean))
+            : null;
+
+        // Pinned wallets first, preserving sortOrder within each group
+        const orderedTargets = allWallets
+          .filter((w) => !explicitSet || explicitSet.has(normalizeWalletAddress(w.address)))
+          .sort((a, b) => {
+            if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+            return a.sortOrder - b.sortOrder;
+          });
+
+        const existingCacheRecords = await this.db.portfolioCache.toArray();
+        const cacheByAddr = new Map<string, number>();
+        for (const rec of existingCacheRecords) {
+          cacheByAddr.set(normalizeWalletAddress(rec.address), rec.fetchedAt);
+        }
+
+        for (const wallet of orderedTargets) {
+          if (sig.aborted || this.portfolioSyncSeq !== mySeq) break;
+          if (this.paused && !force) break;
+
+          const addr = normalizeWalletAddress(wallet.address);
+          const cachedAt = cacheByAddr.get(addr);
+          const currentNow = this.now();
+
+          if (!force && cachedAt !== undefined && currentNow - cachedAt < ttlMs) {
+            skippedCached++;
+            continue;
+          }
+
+          try {
+            const portfolio = await this.queue.enqueue(
+              (reqSig) => this.dataService.getPortfolio(addr, { signal: reqSig }),
+              {
+                lane: 'background',
+                priority: wallet.pinned ? 8 : 2,
+                weight: calculateRestWeight('portfolio'),
+                signal: sig,
+              },
+            );
+            if (sig.aborted || this.portfolioSyncSeq !== mySeq) break;
+
+            const fetchedAt = this.now();
+            await this.db.portfolioCache.put({
+              address: addr,
+              portfolio,
+              fetchedAt,
+            });
+            cacheByAddr.set(addr, fetchedAt);
+            fetched++;
+            this.onCacheUpdated?.({ address: addr, kind: 'portfolio' });
+
+            // Polite pacing between consecutive portfolio fetches
+            if (!sig.aborted && PORTFOLIO_REQUEST_PACING_MS > 0) {
+              await new Promise<void>((resolve) => {
+                const timer = this.setTimerFn(() => {
+                  sig.removeEventListener('abort', onAbortWait);
+                  resolve();
+                }, PORTFOLIO_REQUEST_PACING_MS);
+                const onAbortWait = () => {
+                  this.clearTimerFn(timer);
+                  resolve();
+                };
+                sig.addEventListener('abort', onAbortWait, { once: true });
+              });
+            }
+          } catch (err) {
+            if (isAbortError(err) || sig.aborted) break;
+            // Continue gracefully to next wallet on single-wallet error
+          }
+        }
+      } catch {
+        // Ignore aborts/transient failures gracefully
+      }
+
+      return { fetched, skippedCached };
+    };
+
+    const promise = run().finally(() => {
+      detachExternal?.();
+      if (this.portfolioSyncSeq === mySeq) {
+        this.portfolioAbort = null;
+        this.portfolioSyncInFlight = null;
+      }
+    });
+
+    this.portfolioSyncInFlight = promise;
+    return promise;
   }
 
   /**

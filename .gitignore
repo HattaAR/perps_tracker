@@ -13,3 +13,6 @@ coverage
 .agent/
 .agents/
 skills-lock.json
+
+existing-wallets.json
+new-whales-import.json

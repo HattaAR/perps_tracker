@@ -2,11 +2,11 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDownUp,
-  ChevronDown,
-  Filter,
+  LayoutList,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldOff,
   Sparkles,
   Star,
@@ -14,22 +14,39 @@ import {
 } from 'lucide-react';
 import {
   filterAndSortWatchlist,
+  getSnapshotMarginUsedUsd,
+  getWalletPnlValue,
   isMarketMakerWallet,
   selectLiquidationRiskPositions,
+  WATCHLIST_PNL_BASIS_META,
   type WatchlistFilterMode,
+  type WatchlistPnlBasis,
+  type WatchlistPnlFilter,
   type WatchlistRowWithSnapshot,
   type WatchlistSortMode,
 } from '../../domain';
 import type {
+  PortfolioCacheRecord,
   WalletSnapshotRecord,
   WalletStatusBadge,
   WatchlistWalletRecord,
 } from '../../db/trackerDb';
 import type { SweepIntervalMode } from '../../services/sweepEngine';
+import type { WatchlistSortDirection } from '../../store/watchlistStore';
 import { formatCompactUsd, shortenAddress } from '../../utils/format';
 import { formatWibTime } from '../../utils/timeWib';
-import { Button, SearchInput, SegmentedControl, StatusBadge, type SegmentedOption } from '../ui/Primitives';
+import {
+  Button,
+  SegmentedControl,
+  StatusBadge,
+  type SegmentedOption,
+} from '../ui/Primitives';
 import { HeroNumber } from '../wallet/HeroNumber';
+import {
+  countActiveWatchlistFilters,
+  getWatchlistSortLabel,
+  WatchlistFilterControls,
+} from '../wallet/WatchlistFilterControls';
 import type { AppActiveView } from './AppTopBar';
 
 const MOBILE_INTERVAL_OPTIONS: readonly SegmentedOption<SweepIntervalMode>[] = [
@@ -44,6 +61,7 @@ export interface WatchlistRightRailProps {
   wallets: readonly WatchlistWalletRecord[];
   snapshots: readonly WalletSnapshotRecord[];
   snapshotsByAddress: ReadonlyMap<string, WalletSnapshotRecord>;
+  portfoliosByAddress?: ReadonlyMap<string, PortfolioCacheRecord>;
   selectedAddress: string | null;
   activeWalletRecord: WatchlistWalletRecord | null;
   activeWalletEquityUsd: number | null;
@@ -60,14 +78,28 @@ export interface WatchlistRightRailProps {
   hideBalances: boolean;
   filter: WatchlistFilterMode;
   sortBy: WatchlistSortMode;
+  /** Optional controlled filter props (falls back to internal state when omitted) */
+  searchQuery?: string;
+  minEquityUsd?: number;
+  pnlFilter?: WatchlistPnlFilter;
+  pnlBasis?: WatchlistPnlBasis;
+  sortDirection?: WatchlistSortDirection;
   mobileDrawerOpen: boolean;
   sweepIntervalMode?: SweepIntervalMode;
   onChangeSweepIntervalMode?: (mode: SweepIntervalMode) => void;
   onCloseMobileDrawer: () => void;
   onSelectAddress: (address: string) => void;
   onSelectPriorityPosition: (address: string) => void;
+  onChangeSearchQuery?: (query: string) => void;
   onChangeFilter: (filter: WatchlistFilterMode) => void;
+  onChangeMinEquityUsd?: (minUsd: number) => void;
+  onChangePnlFilter?: (pnlFilter: WatchlistPnlFilter) => void;
+  onChangePnlBasis?: (basis: WatchlistPnlBasis) => void;
   onChangeSort: (sort: WatchlistSortMode) => void;
+  onChangeSortDirection?: (dir: WatchlistSortDirection) => void;
+  onResetFilters?: () => void;
+  onRefreshPortfolios?: () => void;
+  onOpenDirectory?: () => void;
   onToggleExcludeMarketMakers: () => void;
   onOpenAddModal: () => void;
   onOpenEditModal: (wallet: WatchlistWalletRecord) => void;
@@ -76,14 +108,12 @@ export interface WatchlistRightRailProps {
   onLoadSeedWallets: () => void;
 }
 
-const RAIL_ROW_HEIGHT = 54;
+const RAIL_SECTION_HEIGHT = 28;
+const RAIL_ROW_HEIGHT = 60;
 
-const SORT_LABELS: Record<WatchlistSortMode, string> = {
-  accountValue: 'Ekuitas',
-  uPnl: 'uPnL',
-  lastActive: 'Aktif',
-  addedAt: 'Urutan',
-};
+type RailDisplayItem =
+  | { kind: 'section'; key: string; title: string; count: number; pinned: boolean }
+  | { kind: 'row'; key: string; row: WatchlistRowWithSnapshot };
 
 function getInitials(label: string, address: string): string {
   const cleaned = label.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
@@ -129,6 +159,45 @@ function getDirectionBadgeText(badge: WalletStatusBadge | undefined): {
   }
 }
 
+function buildRailDisplayItems(
+  rows: readonly WatchlistRowWithSnapshot[],
+): RailDisplayItem[] {
+  const pinnedRows = rows.filter((r) => r.wallet.pinned);
+  const regularRows = rows.filter((r) => !r.wallet.pinned);
+  const showSeparators = pinnedRows.length > 0 && regularRows.length > 0;
+
+  if (!showSeparators) {
+    return rows.map((row) => ({ kind: 'row', key: row.wallet.address, row }));
+  }
+
+  return [
+    {
+      kind: 'section',
+      key: 'rail-sec:pinned',
+      title: 'Dibintangi',
+      count: pinnedRows.length,
+      pinned: true,
+    },
+    ...pinnedRows.map((row): RailDisplayItem => ({
+      kind: 'row',
+      key: row.wallet.address,
+      row,
+    })),
+    {
+      kind: 'section',
+      key: 'rail-sec:others',
+      title: 'Lainnya',
+      count: regularRows.length,
+      pinned: false,
+    },
+    ...regularRows.map((row): RailDisplayItem => ({
+      kind: 'row',
+      key: row.wallet.address,
+      row,
+    })),
+  ];
+}
+
 interface PriorityItem {
   key: string;
   walletAddress: string;
@@ -146,6 +215,8 @@ interface VirtualWatchlistRowsProps {
   rows: readonly WatchlistRowWithSnapshot[];
   activeView: AppActiveView;
   selectedAddress: string | null;
+  sortBy: WatchlistSortMode;
+  pnlBasis: WatchlistPnlBasis;
   hideBalances: boolean;
   maxHeightClass?: string;
   onSelectAddress: (address: string) => void;
@@ -153,57 +224,81 @@ interface VirtualWatchlistRowsProps {
 }
 
 /**
- * Dense 3-column virtualized watchlist (`Wallet | Ekuitas | uPnL / Arah`).
- * Strictly ZERO `liveMidsStore` subscriptions — renders static Dexie snapshot figures only.
+ * Clean 3-column virtualized watchlist (`Wallet | Ekuitas | PnL / Margin`).
+ * Strictly ZERO `liveMidsStore` subscriptions — renders static Dexie snapshot & portfolioCache figures only.
+ * Displays a subtle section separator when both Pinned and Non-Pinned wallets are visible.
  */
 function VirtualWatchlistRows({
   rows,
   activeView,
   selectedAddress,
+  sortBy,
+  pnlBasis,
   hideBalances,
-  maxHeightClass = 'h-[336px]',
+  maxHeightClass = 'h-[360px]',
   onSelectAddress,
   onOpenEditModal,
 }: VirtualWatchlistRowsProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const displayItems = useMemo(() => buildRailDisplayItems(rows), [rows]);
+  const pnlMeta = WATCHLIST_PNL_BASIS_META[pnlBasis];
+  const sortLabel = getWatchlistSortLabel(sortBy, pnlBasis);
 
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: displayItems.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => RAIL_ROW_HEIGHT,
+    getItemKey: (idx) => displayItems[idx]?.key ?? idx,
+    estimateSize: (idx) =>
+      displayItems[idx]?.kind === 'section' ? RAIL_SECTION_HEIGHT : RAIL_ROW_HEIGHT,
     overscan: 6,
-    initialRect: { width: 340, height: 336 },
+    initialRect: { width: 340, height: 360 },
   });
 
   const virtualItems = virtualizer.getVirtualItems();
   const useVirtualized = virtualItems.length > 0;
+  const showMarginMetric = sortBy === 'marginUsed';
+
+  const renderSection = (item: Extract<RailDisplayItem, { kind: 'section' }>) => (
+    <div className="h-[28px] px-4 bg-surface-plot/85 border-b border-white/[0.06] flex items-center justify-between gap-2 text-[10px]">
+      <span className="inline-flex items-center gap-1 font-semibold text-text-secondary">
+        {item.pinned ? (
+          <Star className="w-2.5 h-2.5 text-risk-med fill-risk-med shrink-0" aria-hidden="true" />
+        ) : null}
+        <span>{item.title}</span>
+        <span className="text-text-muted font-normal num-mono">({item.count})</span>
+      </span>
+      <span className="text-text-dim truncate">
+        {item.pinned ? `Atas · ${sortLabel}` : sortLabel}
+      </span>
+    </div>
+  );
 
   const renderRow = (row: WatchlistRowWithSnapshot) => {
-    const { wallet, snapshot } = row;
+    const { wallet, snapshot, pnlValueUsd } = row;
     const isActive = activeView === 'wallet' && selectedAddress === wallet.address;
     const badge = snapshot?.statusBadge;
     const dirInfo = getDirectionBadgeText(badge);
-    const uPnl = snapshot?.perpUPnlUsd ?? null;
+    const marginUsed = getSnapshotMarginUsedUsd(snapshot);
     const isIncomplete = snapshot?.balanceStatus === 'belum lengkap';
     const initials = getInitials(wallet.label, wallet.address);
 
     return (
       <div
-        className={`group relative h-[54px] px-4 flex items-center transition-colors border-b border-white/[0.04] ${
+        className={`group relative h-[60px] px-4 flex items-center transition-colors border-b border-white/[0.045] ${
           isActive
-            ? 'bg-surface-active'
+            ? 'bg-accent-brand-dim/45'
             : 'hover:bg-surface-hover/55'
         }`}
       >
         <button
           type="button"
           onClick={() => onSelectAddress(wallet.address)}
-          className="w-full grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] items-center gap-2 text-left cursor-pointer"
+          className="w-full grid grid-cols-[minmax(0,1.28fr)_minmax(0,0.82fr)_minmax(0,0.9fr)] items-center gap-2 text-left cursor-pointer"
         >
           {/* Col 1: Emblem + Label + Short Address */}
           <div className="flex items-center gap-2.5 min-w-0">
             <span
-              className={`w-[30px] h-[30px] rounded-full border flex items-center justify-center text-[10.5px] font-bold num-mono shrink-0 ${getEmblemStyle(
+              className={`w-[32px] h-[32px] rounded-full border flex items-center justify-center text-[10.5px] font-bold num-mono shrink-0 ${getEmblemStyle(
                 badge,
               )}`}
             >
@@ -234,25 +329,46 @@ function VirtualWatchlistRows({
           {/* Col 2: Ekuitas */}
           <div className="text-right num-mono min-w-0">
             <div className="text-[12px] font-semibold text-text-primary truncate">
-              {snapshot
+              {snapshot && Number.isFinite(snapshot.accountValueUsd)
                 ? formatCompactUsd(snapshot.accountValueUsd, { hideBalances })
                 : '—'}
             </div>
           </div>
 
-          {/* Col 3: uPnL / Arah */}
-          <div className="text-right num-mono min-w-0 pr-8 [@media(hover:hover)]:pr-0 group-hover:pr-6 transition-[padding]">
-            {uPnl !== null && Math.abs(uPnl) > 1e-6 ? (
+          {/* Col 3: Margin Terpakai (when sorting by Margin) or Unified PnL for `pnlBasis` */}
+          <div className="text-right num-mono min-w-0 pr-8 [@media(hover:hover)]:pr-0 group-hover:pr-7 transition-[padding]">
+            {showMarginMetric ? (
               <div
-                title="Unrealized PnL berdasarkan snapshot terakhir"
+                title="Total margin Perp terpakai berdasarkan snapshot terakhir"
                 className={`text-[11.5px] font-semibold truncate ${
-                  uPnl > 0 ? 'text-perp-long' : 'text-perp-short'
+                  marginUsed > 0 ? 'text-accent-brand' : 'text-text-dim'
                 }`}
               >
-                {formatCompactUsd(uPnl, { signed: true, hideBalances })}
+                {marginUsed > 0 ? formatCompactUsd(marginUsed, { hideBalances }) : '—'}
+              </div>
+            ) : pnlValueUsd === null ? (
+              <div
+                title={`Data ${pnlMeta.label} belum termuat`}
+                className="text-[11.5px] text-text-dim"
+              >
+                —
+              </div>
+            ) : Math.abs(pnlValueUsd) > 1e-6 ? (
+              <div
+                title={`${pnlMeta.label} · ${pnlMeta.sourceHint}`}
+                className={`text-[11.5px] font-semibold truncate ${
+                  pnlValueUsd > 0 ? 'text-perp-long' : 'text-perp-short'
+                }`}
+              >
+                {formatCompactUsd(pnlValueUsd, { signed: true, hideBalances })}
               </div>
             ) : (
-              <div className="text-[11px] text-text-dim">$0</div>
+              <div
+                title={`${pnlMeta.label} · ${pnlMeta.sourceHint}`}
+                className="text-[11px] text-text-muted"
+              >
+                $0
+              </div>
             )}
             <div className={`text-[9.5px] font-semibold tracking-[0.03em] ${dirInfo.className}`}>
               {dirInfo.label}
@@ -260,7 +376,7 @@ function VirtualWatchlistRows({
           </div>
         </button>
 
-        {/* Subtle Hover Edit Button (visible on touch inside drawer via opacity-100 on mobile? Keep clean in row right or drawer) */}
+        {/* Subtle Hover / Touch Edit Button */}
         <button
           type="button"
           onClick={(e) => {
@@ -269,7 +385,7 @@ function VirtualWatchlistRows({
           }}
           title={`Edit ${wallet.label}`}
           aria-label={`Edit ${wallet.label}`}
-          className="opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-surface-elevated absolute right-2 w-7 h-7 sm:w-6 sm:h-6 rounded-[5px] bg-surface-panel border border-border-default flex items-center justify-center text-text-secondary hover:text-text-primary transition-opacity cursor-pointer"
+          className="opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-surface-elevated absolute right-2 w-7 h-7 sm:w-6 sm:h-6 rounded-[6px] bg-surface-panel border border-border-default flex items-center justify-center text-text-secondary hover:text-text-primary transition-opacity cursor-pointer"
         >
           <Pencil className="w-3 h-3" />
         </button>
@@ -292,11 +408,11 @@ function VirtualWatchlistRows({
           }}
         >
           {virtualItems.map((vItem) => {
-            const row = rows[vItem.index];
-            if (!row) return null;
+            const item = displayItems[vItem.index];
+            if (!item) return null;
             return (
               <div
-                key={row.wallet.address}
+                key={item.key}
                 data-index={vItem.index}
                 style={{
                   position: 'absolute',
@@ -307,15 +423,17 @@ function VirtualWatchlistRows({
                   transform: `translateY(${vItem.start}px)`,
                 }}
               >
-                {renderRow(row)}
+                {item.kind === 'section' ? renderSection(item) : renderRow(item.row)}
               </div>
             );
           })}
         </div>
       ) : (
         <div>
-          {rows.map((row) => (
-            <div key={row.wallet.address}>{renderRow(row)}</div>
+          {displayItems.map((item) => (
+            <div key={item.key}>
+              {item.kind === 'section' ? renderSection(item) : renderRow(item.row)}
+            </div>
           ))}
         </div>
       )}
@@ -324,10 +442,9 @@ function VirtualWatchlistRows({
 }
 
 /**
- * Docked Right Rail (~28% desktop column) + Mobile Watchlist Drawer (< lg).
- * Replaces the legacy permanent left sidebar completely:
- * 1. Top Block: Hero Equity (`Total Ekuitas Watchlist` / `Ekuitas Wallet`) + 2×2 read-only button grid
- * 2. Middle Block: Dense 3-column virtualized Watchlist (`@tanstack/react-virtual`, ZERO `allMids` sub)
+ * Docked Right Rail (~28% desktop column) + Mobile Watchlist Bottom Sheet (< lg).
+ * 1. Top Block: Total Ekuitas Watchlist summary + 2×2 clean utility actions (hidden on mobile Detail Wallet to avoid duplication)
+ * 2. Middle Block: Virtualized Watchlist with full USD/PnL/Basis/Sort/Category filter controls (`@tanstack/react-virtual`, ZERO `allMids` sub)
  * 3. Bottom Block: Top 5 Prioritas Cepat (Nearest Liquidation Risk / Largest Open Positions)
  */
 export const WatchlistRightRail = memo(function WatchlistRightRail({
@@ -335,12 +452,9 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
   wallets,
   snapshots,
   snapshotsByAddress,
+  portfoliosByAddress,
   selectedAddress,
-  activeWalletRecord,
-  activeWalletEquityUsd,
-  activeWalletModeLabel,
   activeWalletUpdatedAt,
-  activeWalletIncomplete = false,
   totalEquityUsd,
   positionsSyncedCount,
   mmWalletCount,
@@ -351,14 +465,27 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
   hideBalances,
   filter,
   sortBy,
+  searchQuery: searchQueryProp,
+  minEquityUsd: minEquityUsdProp,
+  pnlFilter: pnlFilterProp,
+  pnlBasis: pnlBasisProp,
+  sortDirection: sortDirectionProp,
   mobileDrawerOpen,
   sweepIntervalMode,
   onChangeSweepIntervalMode,
   onCloseMobileDrawer,
   onSelectAddress,
   onSelectPriorityPosition,
+  onChangeSearchQuery,
   onChangeFilter,
+  onChangeMinEquityUsd,
+  onChangePnlFilter,
+  onChangePnlBasis,
   onChangeSort,
+  onChangeSortDirection,
+  onResetFilters,
+  onRefreshPortfolios,
+  onOpenDirectory,
   onToggleExcludeMarketMakers,
   onOpenAddModal,
   onOpenEditModal,
@@ -366,9 +493,56 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
   onRefreshPrimary,
   onLoadSeedWallets,
 }: WatchlistRightRailProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showFilterControls, setShowFilterControls] = useState(false);
+  const [internalSearchQuery, setInternalSearchQuery] = useState('');
+  const [internalMinEquityUsd, setInternalMinEquityUsd] = useState(0);
+  const [internalPnlFilter, setInternalPnlFilter] = useState<WatchlistPnlFilter>('ALL');
+  const [internalPnlBasis, setInternalPnlBasis] = useState<WatchlistPnlBasis>('activeUPnl');
+  const [internalSortDirection, setInternalSortDirection] = useState<WatchlistSortDirection>('desc');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
+
+  const searchQuery = searchQueryProp ?? internalSearchQuery;
+  const minEquityUsd = minEquityUsdProp ?? internalMinEquityUsd;
+  const pnlFilter = pnlFilterProp ?? internalPnlFilter;
+  const pnlBasis = pnlBasisProp ?? internalPnlBasis;
+  const sortDirection = sortDirectionProp ?? internalSortDirection;
+  const pnlMeta = WATCHLIST_PNL_BASIS_META[pnlBasis];
+
+  const handleQueryChange = (q: string) => {
+    if (onChangeSearchQuery) onChangeSearchQuery(q);
+    else setInternalSearchQuery(q);
+  };
+
+  const handleMinEquityChange = (val: number) => {
+    if (onChangeMinEquityUsd) onChangeMinEquityUsd(val);
+    else setInternalMinEquityUsd(val);
+  };
+
+  const handlePnlFilterChange = (val: WatchlistPnlFilter) => {
+    if (onChangePnlFilter) onChangePnlFilter(val);
+    else setInternalPnlFilter(val);
+  };
+
+  const handlePnlBasisChange = (basis: WatchlistPnlBasis) => {
+    if (onChangePnlBasis) onChangePnlBasis(basis);
+    else setInternalPnlBasis(basis);
+  };
+
+  const handleSortDirectionChange = (dir: WatchlistSortDirection) => {
+    if (onChangeSortDirection) onChangeSortDirection(dir);
+    else setInternalSortDirection(dir);
+  };
+
+  const handleResetAll = () => {
+    if (onResetFilters) {
+      onResetFilters();
+    } else {
+      setInternalSearchQuery('');
+      setInternalMinEquityUsd(0);
+      setInternalPnlFilter('ALL');
+      onChangeFilter('ALL');
+    }
+  };
 
   // Close mobile drawer on Escape + lock body scroll
   useEffect(() => {
@@ -390,14 +564,50 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
       filterAndSortWatchlist(wallets, snapshotsByAddress, {
         query: searchQuery,
         filter,
+        minEquityUsd,
+        pnlFilter,
+        pnlBasis,
+        portfoliosByAddress,
         sortBy,
-        sortDirection: 'desc',
-        pinFirst: false,
+        sortDirection,
+        pinFirst: true,
       }),
-    [wallets, snapshotsByAddress, searchQuery, filter, sortBy],
+    [
+      wallets,
+      snapshotsByAddress,
+      portfoliosByAddress,
+      searchQuery,
+      filter,
+      minEquityUsd,
+      pnlFilter,
+      pnlBasis,
+      sortBy,
+      sortDirection,
+    ],
   );
 
-  // Latest sync timestamp across snapshots (or active wallet updatedAt in Detail mode)
+  const pnlLoadedCount = useMemo(() => {
+    let loaded = 0;
+    for (const w of wallets) {
+      const addr = w.address.trim().toLowerCase();
+      const val = getWalletPnlValue({
+        snapshot: snapshotsByAddress.get(addr) ?? null,
+        portfolioRecord: portfoliosByAddress?.get(addr) ?? null,
+        pnlBasis,
+      });
+      if (val !== null) loaded++;
+    }
+    return loaded;
+  }, [wallets, snapshotsByAddress, portfoliosByAddress, pnlBasis]);
+
+  const activeFilterCount = countActiveWatchlistFilters({
+    query: searchQuery,
+    filter,
+    minEquityUsd,
+    pnlFilter,
+  });
+
+  // Latest sync timestamp across snapshots
   const latestSyncMs = useMemo(() => {
     if (activeView === 'wallet' && activeWalletUpdatedAt) {
       return activeWalletUpdatedAt;
@@ -498,15 +708,12 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
     return items;
   }, [wallets, snapshots, excludeMarketMakers, hideBalances]);
 
-  const isWalletMode = activeView === 'wallet' && activeWalletRecord !== null;
-  const heroValue = isWalletMode ? (activeWalletEquityUsd ?? 0) : totalEquityUsd;
-
   const handleFourthButtonClick = () => {
-    if (isWalletMode && activeWalletRecord) {
-      onOpenEditModal(activeWalletRecord);
+    if (onOpenDirectory) {
+      onOpenDirectory();
       return;
     }
-    setShowFilterControls((prev) => {
+    setShowAdvancedFilters((prev) => {
       const next = !prev;
       if (next) {
         window.setTimeout(() => filterInputRef.current?.focus(), 40);
@@ -517,108 +724,68 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
 
   const renderWatchlistBlock = (isDrawer: boolean) => (
     <div className={isDrawer ? 'flex-1 flex flex-col min-h-0' : 'flex flex-col'}>
-      {/* Watchlist Block Header */}
-      <div className="px-4 pt-3.5 pb-2.5 space-y-2.5 shrink-0">
+      {/* Watchlist Block Header + Unified Filter Controls */}
+      <div className="px-4 pt-3.5 pb-3 space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-[14px] font-semibold text-text-primary tracking-[-0.01em]">
               Watchlist
             </h2>
-            <span className="text-[11px] text-text-muted num-mono">
-              {filteredRows.length}/{wallets.length}
+            <span className="px-1.5 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[10.5px] font-semibold text-text-secondary num-mono">
+              {wallets.length}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <div className="relative inline-flex items-center">
-              <select
-                value={sortBy}
-                onChange={(e) => onChangeSort(e.target.value as WatchlistSortMode)}
-                aria-label="Urutkan watchlist"
-                className="appearance-none bg-surface-input border border-border-default hover:border-border-strong rounded-[5px] pl-2.5 pr-7 sm:pl-2 sm:pr-6 py-1.5 sm:py-0.5 text-[16px] sm:text-[10.5px] font-medium text-text-secondary hover:text-text-primary cursor-pointer"
-              >
-                {(Object.keys(SORT_LABELS) as WatchlistSortMode[]).map((key) => (
-                  <option key={key} value={key} className="bg-surface-panel text-text-primary">
-                    {SORT_LABELS[key]}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-3 h-3 text-text-muted absolute right-1.5 pointer-events-none" />
-            </div>
-
-            {!isDrawer ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowFilterControls((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      window.setTimeout(() => filterInputRef.current?.focus(), 40);
-                    }
-                    return next;
-                  });
-                }}
-                aria-label="Tampilkan filter watchlist"
-                title="Cari & filter watchlist"
-                className={`w-6 h-6 rounded-[5px] border flex items-center justify-center transition-colors cursor-pointer ${
-                  showFilterControls || searchQuery || filter !== 'ALL'
-                    ? 'bg-accent-brand-dim border-accent-brand-border text-accent-brand'
-                    : 'bg-surface-input border-border-default text-text-muted hover:text-text-primary'
-                }`}
-              >
-                <Filter className="w-3 h-3" />
-              </button>
-            ) : null}
-          </div>
+          {onOpenDirectory ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (isDrawer) onCloseMobileDrawer();
+                onOpenDirectory();
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-text-secondary hover:text-accent-brand transition-colors cursor-pointer shrink-0"
+            >
+              <LayoutList className="w-3 h-3" aria-hidden="true" />
+              <span>Daftar Penuh</span>
+            </button>
+          ) : null}
         </div>
 
-        {/* Collapsible Mini Search & Category Filter (always open in mobile drawer) */}
-        {isDrawer || showFilterControls || searchQuery.length > 0 || filter !== 'ALL' ? (
-          <div className="space-y-2">
-            <SearchInput
-              ref={isDrawer ? undefined : filterInputRef}
-              value={searchQuery}
-              onValueChange={setSearchQuery}
-              placeholder="Filter label, tag, 0x..."
-              aria-label="Filter daftar watchlist"
-              size="xs"
-            />
-            <div className="flex items-center gap-1.5 sm:gap-1 overflow-x-auto no-scrollbar">
-              {(
-                [
-                  { id: 'ALL', label: 'Semua' },
-                  { id: 'PINNED', label: 'Pinned' },
-                  { id: 'PERP', label: 'Perp' },
-                  { id: 'SPOT', label: 'Spot' },
-                ] as const
-              ).map((item) => {
-                const active =
-                  filter === item.id || (item.id === 'PERP' && filter === 'PERP_ACTIVE');
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onChangeFilter(item.id)}
-                    className={`h-[32px] sm:h-[24px] px-3 sm:px-2 rounded-[6px] sm:rounded-[5px] text-[12px] sm:text-[10.5px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-surface-elevated border border-border-default text-text-primary font-semibold'
-                        : 'border border-transparent text-text-muted hover:text-text-primary'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
+        <WatchlistFilterControls
+          variant="rail"
+          query={searchQuery}
+          filter={filter}
+          minEquityUsd={minEquityUsd}
+          pnlFilter={pnlFilter}
+          pnlBasis={pnlBasis}
+          sortBy={sortBy}
+          sortDirection={sortDirection}
+          matchedCount={filteredRows.length}
+          totalCount={wallets.length}
+          pnlLoadedCount={pnlLoadedCount}
+          isLeader={isLeader}
+          advancedOpen={showAdvancedFilters}
+          onToggleAdvanced={() => setShowAdvancedFilters((prev) => !prev)}
+          searchInputRef={isDrawer ? undefined : filterInputRef}
+          onChangeQuery={handleQueryChange}
+          onChangeFilter={onChangeFilter}
+          onChangeMinEquityUsd={handleMinEquityChange}
+          onChangePnlFilter={handlePnlFilterChange}
+          onChangePnlBasis={handlePnlBasisChange}
+          onChangeSortBy={onChangeSort}
+          onChangeSortDirection={handleSortDirectionChange}
+          onRefreshPortfolios={onRefreshPortfolios}
+          onResetAll={handleResetAll}
+        />
       </div>
 
-      {/* 3-Column Subheader (`Wallet | Ekuitas | uPnL / Arah`) */}
-      <div className="px-4 py-1.5 border-y border-white/[0.06] bg-surface-plot/50 grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] gap-2 text-[10.5px] font-medium text-text-muted shrink-0">
+      {/* 3-Column Subheader (`Wallet | Ekuitas | Explicit PnL Label or Margin`) */}
+      <div className="px-4 py-1.5 border-y border-white/[0.06] bg-surface-plot/50 grid grid-cols-[minmax(0,1.28fr)_minmax(0,0.82fr)_minmax(0,0.9fr)] gap-2 text-[10.5px] font-medium text-text-muted shrink-0">
         <span>Wallet</span>
         <span className="text-right">Ekuitas</span>
-        <span className="text-right">uPnL / Arah</span>
+        <span className="text-right truncate" title={pnlMeta.sourceHint}>
+          {sortBy === 'marginUsed' ? 'Margin / Arah' : `${pnlMeta.label}`}
+        </span>
       </div>
 
       {/* Virtualized Rows or Empty States */}
@@ -644,17 +811,29 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
           </Button>
         </div>
       ) : filteredRows.length === 0 ? (
-        <div className="px-4 py-8 text-center space-y-1">
-          <p className="text-[12px] text-text-secondary">Tidak ada wallet yang cocok</p>
-          <p className="text-[11px] text-text-muted">Ubah filter atau kata kunci pencarian.</p>
+        <div className="px-4 py-8 text-center space-y-2.5">
+          <p className="text-[12.5px] font-medium text-text-secondary">
+            Tidak ada wallet yang cocok
+          </p>
+          <p className="text-[11px] text-text-muted">
+            Coba longgarkan batas USD minimum, filter {pnlMeta.label}, atau kata kunci pencarian.
+          </p>
+          {activeFilterCount > 0 ? (
+            <Button variant="secondary" size="xs" onClick={handleResetAll}>
+              <RotateCcw className="w-3 h-3 text-accent-brand" />
+              <span>Reset Filter</span>
+            </Button>
+          ) : null}
         </div>
       ) : (
         <VirtualWatchlistRows
           rows={filteredRows}
           activeView={activeView}
           selectedAddress={selectedAddress}
+          sortBy={sortBy}
+          pnlBasis={pnlBasis}
           hideBalances={hideBalances}
-          maxHeightClass={isDrawer ? 'flex-1 min-h-0' : 'h-[324px]'}
+          maxHeightClass={isDrawer ? 'flex-1 min-h-0' : 'h-[360px]'}
           onSelectAddress={(addr) => {
             onSelectAddress(addr);
             if (isDrawer) onCloseMobileDrawer();
@@ -670,18 +849,20 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
 
   return (
     <>
-      {/* TOP BLOCK: Hero Equity + 2×2 Actions — FIRST on mobile (order-1), Right Rail Row 1 on lg+ */}
+      {/* TOP BLOCK: Total Ekuitas Watchlist + 2×2 Utility Actions. */}
       <section
         aria-label="Ringkasan Ekuitas dan Aksi Cepat"
         data-testid="overview-kpi-equity"
-        className="order-1 lg:order-none lg:col-start-2 lg:row-start-1 bg-rail border-b border-white/[0.08] p-4 sm:p-5 space-y-3.5 min-w-0"
+        className={`${
+          activeView === 'wallet' ? 'hidden lg:block ' : ''
+        }order-1 lg:order-none lg:col-start-2 lg:row-start-1 bg-rail border-b border-white/[0.08] p-4 sm:p-5 space-y-3.5 min-w-0`}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <h2 className="text-[13.5px] font-semibold text-text-body truncate">
-              {isWalletMode ? 'Ekuitas Wallet' : 'Total Ekuitas Watchlist'}
+              Total Ekuitas Watchlist
             </h2>
-            {!isWalletMode && isPositionsProvisional ? (
+            {isPositionsProvisional ? (
               <StatusBadge
                 tone="provisional"
                 className="text-[9.5px] px-1.5 py-0"
@@ -690,24 +871,17 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
                 Sementara
               </StatusBadge>
             ) : null}
-            {isWalletMode && activeWalletIncomplete ? (
-              <StatusBadge tone="provisional" className="text-[9.5px] px-1.5 py-0">
-                Belum lengkap
-              </StatusBadge>
-            ) : null}
           </div>
 
           <span className="px-2 py-0.5 rounded-[5px] bg-surface-elevated border border-border-default text-[10.5px] font-medium text-text-secondary num-mono shrink-0">
-            {isWalletMode
-              ? (activeWalletModeLabel ?? 'Hyperliquid')
-              : `${positionsSyncedCount}/${wallets.length} wallet`}
+            {positionsSyncedCount}/{wallets.length} wallet
           </span>
         </div>
 
         {/* Big Hero Monospace Value */}
         <div className="space-y-1.5">
           <div className="text-[28px] sm:text-[30px] leading-[34px] font-bold text-text-primary truncate">
-            <HeroNumber value={heroValue} hideBalances={hideBalances} />
+            <HeroNumber value={totalEquityUsd} hideBalances={hideBalances} />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
@@ -732,18 +906,18 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
               )}
             </div>
 
-            {!isWalletMode && (excludeMarketMakers && mmWalletCount > 0) ? (
+            {excludeMarketMakers && mmWalletCount > 0 ? (
               <span className="text-[10.5px] text-text-muted">
                 penuh (termasuk {mmWalletCount} MM)
               </span>
-            ) : !isWalletMode && incompleteBalanceCount > 0 ? (
+            ) : incompleteBalanceCount > 0 ? (
               <span className="text-[10.5px] text-incomplete">
                 {incompleteBalanceCount} belum lengkap
               </span>
             ) : null}
           </div>
 
-          {/* Mobile-only compact Sweep Interval selector (keeps mobile Top Bar super slim) */}
+          {/* Mobile-only compact Sweep Interval selector */}
           {isLeader && sweepIntervalMode && onChangeSweepIntervalMode ? (
             <div className="lg:hidden pt-1 flex items-center justify-between gap-2">
               <span className="text-[10.5px] text-text-muted">Interval Sapuan</span>
@@ -759,25 +933,23 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
           ) : null}
         </div>
 
-        {/* 2×2 Read-Only Action Button Grid (comfortable 44–46px height on mobile) */}
+        {/* 2×2 Read-Only Action Button Grid */}
         <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-          {/* Top-Left: Solid Coral-Orange Primary CTA */}
           <button
             type="button"
             onClick={onOpenAddModal}
-            className="h-[44px] lg:h-[42px] px-2.5 sm:px-3 rounded-[7px] bg-accent-cta hover:bg-accent-cta-hover active:bg-accent-cta-active text-white text-[12px] sm:text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="h-[44px] lg:h-[40px] px-2.5 sm:px-3 rounded-[7px] bg-accent-cta hover:bg-accent-cta-hover active:bg-accent-cta-active text-white text-[12px] sm:text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Tambah Wallet</span>
           </button>
 
-          {/* Top-Right: Matte Charcoal Toggle — Kecualikan MM */}
           <button
             type="button"
             role="switch"
             aria-checked={excludeMarketMakers}
             onClick={onToggleExcludeMarketMakers}
-            className={`h-[44px] lg:h-[42px] px-2.5 sm:px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+            className={`h-[44px] lg:h-[40px] px-2.5 sm:px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
               excludeMarketMakers
                 ? 'bg-surface-elevated border-accent-brand-border text-text-primary'
                 : 'bg-surface-elevated/70 border-border-default text-text-secondary hover:bg-surface-hover hover:text-text-primary'
@@ -793,7 +965,6 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
             <span>Kecualikan MM</span>
           </button>
 
-          {/* Bottom-Left: Matte Charcoal — Export / Import */}
           <button
             type="button"
             onClick={onOpenBackupModal}
@@ -803,40 +974,24 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
             <span>Export / Import</span>
           </button>
 
-          {/* Bottom-Right: Matte Charcoal — Edit Wallet (Detail) / Filter Watchlist (Overview) */}
           <button
             type="button"
             onClick={handleFourthButtonClick}
-            className={`h-[44px] lg:h-[40px] px-2.5 sm:px-3 rounded-[7px] border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-              !isWalletMode && showFilterControls
-                ? 'bg-surface-hover border-border-strong text-text-primary'
-                : 'bg-surface-elevated hover:bg-surface-hover border-border-default hover:border-border-strong text-text-body hover:text-text-primary'
-            }`}
+            className="h-[44px] lg:h-[40px] px-2.5 sm:px-3 rounded-[7px] bg-surface-elevated hover:bg-surface-hover border border-border-default hover:border-border-strong text-[12px] font-medium text-text-body hover:text-text-primary inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
-            {isWalletMode ? (
-              <>
-                <Pencil className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
-                <span>Edit Wallet</span>
-              </>
-            ) : (
-              <>
-                <Filter className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
-                <span>Filter Watchlist</span>
-              </>
-            )}
+            <LayoutList className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-hidden="true" />
+            <span>Daftar Wallet</span>
           </button>
         </div>
       </section>
 
-      {/* LOWER RAIL BLOCK: Virtualized Watchlist (lg+) + Prioritas Cepat (all viewports, after <main> on mobile) */}
+      {/* LOWER RAIL BLOCK: Virtualized Watchlist (lg+) + Prioritas Cepat */}
       <aside
         aria-label="Panel Watchlist dan Prioritas Cepat"
         className="order-3 lg:order-none lg:col-start-2 lg:row-start-2 bg-rail border-t lg:border-t-0 border-white/[0.08] flex flex-col divide-y divide-white/[0.08] min-w-0"
       >
-        {/* MIDDLE BLOCK: Watchlist (Desktop lg+ inline; on mobile accessible via Bottom Sheet Drawer) */}
         <div className="hidden lg:block">{renderWatchlistBlock(false)}</div>
 
-        {/* BOTTOM BLOCK: Prioritas Cepat (Top 5 Liq Risk / Largest Open Positions) */}
         <div className="flex flex-col">
           <div className="px-4 pt-3.5 pb-2 flex items-center justify-between gap-2">
             <h2 className="text-[14px] font-semibold text-text-primary tracking-[-0.01em]">
@@ -850,7 +1005,7 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
           <div className="px-4 py-1.5 border-y border-white/[0.06] bg-surface-plot/50 grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,0.9fr)] gap-2 text-[10.5px] font-medium text-text-muted">
             <span>Posisi</span>
             <span className="text-right">Size USD</span>
-            <span className="text-right">Jarak / PnL</span>
+            <span className="text-right">Jarak / uPnL</span>
           </div>
 
           {priorityItems.length === 0 ? (
@@ -919,9 +1074,8 @@ export const WatchlistRightRail = memo(function WatchlistRightRail({
             onClick={onCloseMobileDrawer}
             className="fixed inset-0 bg-black/75"
           />
-          <aside className="relative z-10 w-full sm:w-[350px] h-[86dvh] sm:h-dvh rounded-t-[14px] sm:rounded-none bg-rail border-t sm:border-t-0 sm:border-r border-white/[0.12] flex flex-col overflow-hidden">
-            {/* Subtle bottom-sheet grab handle on < sm */}
-            <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0" aria-hidden="true">
+          <aside className="relative z-10 w-full sm:w-[372px] h-[88dvh] sm:h-dvh rounded-t-[16px] sm:rounded-none bg-rail border-t sm:border-t-0 sm:border-r border-white/[0.12] flex flex-col overflow-hidden">
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0" aria-hidden="true">
               <span className="w-10 h-1 rounded-full bg-white/[0.18]" />
             </div>
 

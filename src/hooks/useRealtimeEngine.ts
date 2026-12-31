@@ -38,6 +38,7 @@ export interface RealtimeEngineState {
   refreshAll: () => void;
   stopRefreshAll: () => void;
   syncWalletsNow: (addresses: readonly string[]) => void;
+  syncPortfolios: (options?: { force?: boolean; addresses?: readonly string[] }) => void;
 }
 
 interface UseRealtimeEngineParams {
@@ -296,6 +297,14 @@ export function useRealtimeEngine({
     workerClientRef.current?.syncWalletsNow(addresses);
   }, []);
 
+  const syncPortfolios = useCallback(
+    (options?: { force?: boolean; addresses?: readonly string[] }) => {
+      if (!tabLockRef.current?.isLeader()) return;
+      workerClientRef.current?.syncPortfolios(options);
+    },
+    [],
+  );
+
   const isLeader = roleResolved && role === 'leader';
   const isPassive = roleResolved && role === 'passive';
 
@@ -312,5 +321,6 @@ export function useRealtimeEngine({
     refreshAll,
     stopRefreshAll,
     syncWalletsNow,
+    syncPortfolios,
   };
 }

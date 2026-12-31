@@ -145,6 +145,14 @@ workerSelf.onmessage = (event: MessageEvent<SweepWorkerCommand>) => {
         break;
       }
 
+      case 'SYNC_PORTFOLIOS': {
+        void engine.syncWatchlistPortfolios({
+          force: cmd.force,
+          addresses: cmd.addresses,
+        });
+        break;
+      }
+
       case 'UPDATE_CONFIG': {
         engine.setIntervalMode(cmd.intervalMode);
         break;

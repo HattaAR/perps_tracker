@@ -661,6 +661,18 @@ export interface PerpCoinDrawerBreakdown {
   longPct: number;
   shortPct: number;
   totalUPnlUsd: number;
+  /** Latest live or snapshot mark price for this coin. */
+  markPx: number | null;
+  /** Position-value-weighted average entry price across Long wallets. */
+  weightedAvgLongEntryPx: number | null;
+  /** Position-value-weighted average entry price across Short wallets. */
+  weightedAvgShortEntryPx: number | null;
+  /** Total notional USD of positions at HIGH liquidation risk (<5%). */
+  atRiskHighUsd: number;
+  /** Total notional USD of positions at MED liquidation risk (5%-10%). */
+  atRiskMedUsd: number;
+  /** Number of positions at HIGH or MED liquidation risk. */
+  atRiskCount: number;
   excludeMarketMakers: boolean;
   excludedMarketMakerCount: number;
 }
@@ -703,6 +715,20 @@ export function selectPerpCoinDrawerBreakdown(params: {
   let totalLongUsd = 0;
   let totalShortUsd = 0;
   let totalUPnlUsd = 0;
+  let weightedLongEntryNum = 0;
+  let weightedLongEntryDen = 0;
+  let weightedShortEntryNum = 0;
+  let weightedShortEntryDen = 0;
+  let atRiskHighUsd = 0;
+  let atRiskMedUsd = 0;
+  let atRiskCount = 0;
+  let markPx: number | null = null;
+  const rawDirectMid = liveMids?.[coin];
+  const parsedDirectMid = rawDirectMid !== undefined ? Number(rawDirectMid) : NaN;
+  if (Number.isFinite(parsedDirectMid) && parsedDirectMid > 0) {
+    markPx = parsedDirectMid;
+  }
+
   let ticker = resolveCoinDisplay(coin).baseSymbol;
   let hip3Badge: string | null = resolveCoinDisplay(coin).isHip3
     ? `HIP-3 · ${resolveCoinDisplay(coin).dex}`
@@ -718,6 +744,9 @@ export function selectPerpCoinDrawerBreakdown(params: {
       const est = estimateLivePosition(pos, liveMids);
       ticker = pos.ticker;
       hip3Badge = pos.hip3Badge;
+      if (markPx === null && Number.isFinite(est.markPx) && est.markPx > 0) {
+        markPx = est.markPx;
+      }
 
       const row: PerpCoinDrawerRow = {
         walletAddress: addr,
@@ -742,11 +771,27 @@ export function selectPerpCoinDrawerBreakdown(params: {
       };
 
       totalUPnlUsd += est.unrealizedPnlUsd;
+      if (est.liquidation.risk === 'HIGH') {
+        atRiskHighUsd += est.positionValueUsd;
+        atRiskCount++;
+      } else if (est.liquidation.risk === 'MED') {
+        atRiskMedUsd += est.positionValueUsd;
+        atRiskCount++;
+      }
+
       if (pos.direction === 'LONG') {
         totalLongUsd += est.positionValueUsd;
+        if (pos.entryPx > 0 && est.positionValueUsd > 0) {
+          weightedLongEntryNum += pos.entryPx * est.positionValueUsd;
+          weightedLongEntryDen += est.positionValueUsd;
+        }
         longs.push(row);
       } else {
         totalShortUsd += est.positionValueUsd;
+        if (pos.entryPx > 0 && est.positionValueUsd > 0) {
+          weightedShortEntryNum += pos.entryPx * est.positionValueUsd;
+          weightedShortEntryDen += est.positionValueUsd;
+        }
         shorts.push(row);
       }
     }
@@ -768,6 +813,14 @@ export function selectPerpCoinDrawerBreakdown(params: {
     longPct: totalExposureUsd > 0 ? (totalLongUsd / totalExposureUsd) * 100 : 0,
     shortPct: totalExposureUsd > 0 ? (totalShortUsd / totalExposureUsd) * 100 : 0,
     totalUPnlUsd,
+    markPx,
+    weightedAvgLongEntryPx:
+      weightedLongEntryDen > 0 ? weightedLongEntryNum / weightedLongEntryDen : null,
+    weightedAvgShortEntryPx:
+      weightedShortEntryDen > 0 ? weightedShortEntryNum / weightedShortEntryDen : null,
+    atRiskHighUsd,
+    atRiskMedUsd,
+    atRiskCount,
     excludeMarketMakers,
     excludedMarketMakerCount,
   };
@@ -1196,12 +1249,38 @@ function toUnifiedTransferItem(
   };
 }
 
+function matchesUnifiedActivityQuery(
+  item: UnifiedActivityItem,
+  queryLower: string,
+): boolean {
+  if (!queryLower) return true;
+  if (
+    item.walletLabel.toLowerCase().includes(queryLower) ||
+    item.walletAddress.toLowerCase().includes(queryLower) ||
+    item.badge.toLowerCase().includes(queryLower)
+  ) {
+    return true;
+  }
+  if (item.kind === 'TRANSFER') {
+    return (
+      item.token.toLowerCase().includes(queryLower) ||
+      (item.counterparty?.toLowerCase().includes(queryLower) ?? false)
+    );
+  }
+  return (
+    item.displayName.toLowerCase().includes(queryLower) ||
+    item.coin.toLowerCase().includes(queryLower) ||
+    item.baseSymbol.toLowerCase().includes(queryLower) ||
+    (item.hip3Badge?.toLowerCase().includes(queryLower) ?? false)
+  );
+}
+
 /**
  * Pure builder for the Overview Unified Activity Feed (Today WIB):
  * - Combines `fillsToday` (grouped per `(address, coin, oid)` BEFORE applying `minNotionalUsd`)
  *   and `ledgerToday` (`withdraw` without destination & `INTERNAL DEX` strictly preserved).
  * - Filters by type (`ALL | PERP | SPOT | TRANSFER`), `minNotionalUsd` (default $10,000),
- *   and `excludeMarketMakers` (tag `MM` / `Market Maker`).
+ *   `excludeMarketMakers` (tag `MM` / `Market Maker`), `flipsOnly`, and full-day `searchQuery`.
  * - Paginates cleanly (`page * pageSize`, default 50 newest items + "Muat lebih banyak").
  */
 export function buildUnifiedActivityFeed(params: {
@@ -1212,6 +1291,8 @@ export function buildUnifiedActivityFeed(params: {
   typeFilter?: UnifiedActivityFilterType;
   minNotionalUsd?: number;
   excludeMarketMakers?: boolean;
+  flipsOnly?: boolean;
+  searchQuery?: string;
   page?: number;
   pageSize?: number;
   nowMs?: number;
@@ -1225,6 +1306,8 @@ export function buildUnifiedActivityFeed(params: {
     typeFilter = 'ALL',
     minNotionalUsd = DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
     excludeMarketMakers = false,
+    flipsOnly = false,
+    searchQuery = '',
     page = 1,
     pageSize = DEFAULT_OVERVIEW_FEED_PAGE_SIZE,
     nowMs = Date.now(),
@@ -1234,6 +1317,7 @@ export function buildUnifiedActivityFeed(params: {
   const safePage = Math.max(1, Math.floor(page));
   const safePageSize = Math.max(1, Math.floor(pageSize));
   const safeMinNotional = Math.max(0, minNotionalUsd);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const walletByAddr = new Map<string, WatchlistWalletRecord>();
   let excludedMarketMakerCount = 0;
@@ -1313,7 +1397,7 @@ export function buildUnifiedActivityFeed(params: {
   }
 
   // 2. Include ledger transfers (preserving withdraw without destination & INTERNAL DEX)
-  if (typeFilter === 'ALL' || typeFilter === 'TRANSFER') {
+  if (!flipsOnly && (typeFilter === 'ALL' || typeFilter === 'TRANSFER')) {
     for (const entry of ledgerToday) {
       if (entry.time < startOfTodayWibMs) continue;
       const addr = normalizeWalletAddress(entry.address);
@@ -1327,7 +1411,13 @@ export function buildUnifiedActivityFeed(params: {
     }
   }
 
-  combined.sort((a, b) => {
+  const finalMatched = combined.filter((item) => {
+    if (flipsOnly && (item.kind === 'TRANSFER' || !item.isFlip)) return false;
+    if (normalizedQuery && !matchesUnifiedActivityQuery(item, normalizedQuery)) return false;
+    return true;
+  });
+
+  finalMatched.sort((a, b) => {
     if (b.time !== a.time) return b.time - a.time;
     return b.notionalUsd - a.notionalUsd;
   });
@@ -1335,9 +1425,9 @@ export function buildUnifiedActivityFeed(params: {
   const visibleLimit = safePage * safePageSize;
 
   return {
-    items: combined.slice(0, visibleLimit),
-    totalMatchingCount: combined.length,
-    hasMore: combined.length > visibleLimit,
+    items: finalMatched.slice(0, visibleLimit),
+    totalMatchingCount: finalMatched.length,
+    hasMore: finalMatched.length > visibleLimit,
     page: safePage,
     pageSize: safePageSize,
     minNotionalUsd: safeMinNotional,
@@ -1368,6 +1458,8 @@ export async function loadUnifiedActivityFeedFromDb(
     typeFilter?: UnifiedActivityFilterType;
     minNotionalUsd?: number;
     excludeMarketMakers?: boolean;
+    flipsOnly?: boolean;
+    searchQuery?: string;
     page?: number;
     pageSize?: number;
     nowMs?: number;
@@ -1387,6 +1479,8 @@ export async function loadUnifiedActivityFeedFromDb(
     typeFilter = 'ALL',
     minNotionalUsd = DEFAULT_OVERVIEW_FEED_MIN_NOTIONAL_USD,
     excludeMarketMakers = false,
+    flipsOnly = false,
+    searchQuery = '',
     page = 1,
     pageSize = DEFAULT_OVERVIEW_FEED_PAGE_SIZE,
     nowMs = Date.now(),
@@ -1398,22 +1492,31 @@ export async function loadUnifiedActivityFeedFromDb(
   const safePage = Math.max(1, Math.floor(page));
   const safePageSize = Math.max(1, Math.floor(pageSize));
   const safeMinNotional = Math.max(0, minNotionalUsd);
+  const hasNarrowFilter = Boolean(searchQuery.trim() || flipsOnly || safeMinNotional >= 50_000);
 
   const maxFillsMatched = Math.max(
     1,
-    options.maxFillsMatched ?? Math.max(DEFAULT_FEED_MAX_FILLS_MATCHED, safePage * safePageSize * 8),
+    options.maxFillsMatched ??
+      Math.max(
+        hasNarrowFilter ? 6_000 : DEFAULT_FEED_MAX_FILLS_MATCHED,
+        safePage * safePageSize * 8,
+      ),
   );
   const maxFillsScan = Math.max(
     maxFillsMatched,
-    options.maxFillsScan ?? DEFAULT_FEED_MAX_FILLS_SCAN,
+    options.maxFillsScan ?? (hasNarrowFilter ? 25_000 : DEFAULT_FEED_MAX_FILLS_SCAN),
   );
   const maxLedgerMatched = Math.max(
     1,
-    options.maxLedgerMatched ?? Math.max(DEFAULT_FEED_MAX_LEDGER_MATCHED, safePage * safePageSize * 2),
+    options.maxLedgerMatched ??
+      Math.max(
+        hasNarrowFilter ? 1_500 : DEFAULT_FEED_MAX_LEDGER_MATCHED,
+        safePage * safePageSize * 2,
+      ),
   );
   const maxLedgerScan = Math.max(
     maxLedgerMatched,
-    options.maxLedgerScan ?? DEFAULT_FEED_MAX_LEDGER_SCAN,
+    options.maxLedgerScan ?? (hasNarrowFilter ? 8_000 : DEFAULT_FEED_MAX_LEDGER_SCAN),
   );
 
   const allowedAddressSet = new Set<string>();
@@ -1440,6 +1543,7 @@ export async function loadUnifiedActivityFeedFromDb(
                 return scanned > maxFillsScan;
               })
               .filter((fill) => {
+                if (flipsOnly && fill.market !== 'PERP') return false;
                 if (typeFilter === 'PERP' && fill.market !== 'PERP') return false;
                 if (typeFilter === 'SPOT' && fill.market !== 'SPOT') return false;
                 return allowedAddressSet.has(fill.address.toLowerCase());
@@ -1450,7 +1554,7 @@ export async function loadUnifiedActivityFeedFromDb(
         : Promise.resolve([]);
 
     const ledgerPromise: Promise<StoredLedgerRecord[]> =
-      typeFilter === 'ALL' || typeFilter === 'TRANSFER'
+      !flipsOnly && (typeFilter === 'ALL' || typeFilter === 'TRANSFER')
         ? (() => {
             let scanned = 0;
             return db.ledgerToday
@@ -1483,6 +1587,8 @@ export async function loadUnifiedActivityFeedFromDb(
     typeFilter,
     minNotionalUsd: safeMinNotional,
     excludeMarketMakers,
+    flipsOnly,
+    searchQuery,
     page: safePage,
     pageSize: safePageSize,
     nowMs,
